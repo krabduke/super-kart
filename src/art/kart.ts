@@ -1,4 +1,5 @@
-import { createBitmap, setPixel, type Bitmap } from './png'
+import { renderModel, type Box, type Vec } from './model'
+import type { Bitmap } from './png'
 import { scaleRgb } from './colour'
 import type { KartSpec } from './characters'
 
@@ -6,141 +7,111 @@ export const UNIQUE_DIRECTIONS = 9
 export const DIRECTION_BUCKETS = 16
 export const SPRITE_SIZE = 64
 
-const OUTLINE = 0x0d0d14
-const TYRE = 0x22222c
-const TYRE_RIM = 0x5a5a68
-const METAL = 0x9aa0b0
-const GLASS = 0x8fd8ff
-
 export const FRAME_NAMES = [
   'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8',
   'hop', 'spin0', 'spin1', 'squash',
 ]
 
-const S = SPRITE_SIZE
+const TYRE = 0x1c1c24
+const RIM = 0x7a8090
+const METAL = 0xa8b0c0
+const GLASS = 0x7ec8f8
+const GLOVE = 0xf4f4f8
 
-function transparent(): Bitmap {
-  return createBitmap(S, S, 0x000000, 0)
-}
-
-function box(b: Bitmap, x0: number, y0: number, x1: number, y1: number, c: number): void {
-  for (let y = Math.round(y0); y <= Math.round(y1); y++) {
-    for (let x = Math.round(x0); x <= Math.round(x1); x++) setPixel(b, x, y, c)
-  }
-}
-
-/** Filled box with a one-pixel dark border — the outline is what makes it read. */
-function panel(b: Bitmap, x0: number, y0: number, x1: number, y1: number, c: number): void {
-  box(b, x0 - 1, y0 - 1, x1 + 1, y1 + 1, OUTLINE)
-  box(b, x0, y0, x1, y1, c)
-}
-
-function ellipse(b: Bitmap, cx: number, cy: number, rx: number, ry: number, c: number): void {
-  for (let y = Math.round(cy - ry); y <= Math.round(cy + ry); y++) {
-    const dy = (y - cy) / ry
-    const half = rx * Math.sqrt(Math.max(0, 1 - dy * dy))
-    box(b, cx - half, y, cx + half, y, c)
-  }
-}
-
-function wheel(b: Bitmap, cx: number, cy: number, w: number, h: number): void {
-  panel(b, cx - w, cy - h, cx + w, cy + h, TYRE)
-  box(b, cx - w, cy - h, cx + w, cy - h + 1, TYRE_RIM)
-  box(b, cx - w + 1, cy - 2, cx + w - 1, cy, TYRE_RIM)
-}
+const v = (x: number, y: number, z: number): Vec => ({ x, y, z })
 
 /**
- * Frames 0..8 span a half turn: 0 is directly behind, 4 is side-on, 8 is
- * head-on. The renderer mirrors these for the other seven of sixteen buckets.
+ * The kart, as boxes, facing +z.
  *
- * Authored at 64px rather than the SNES 32: the kart is the one thing on screen
- * you look at continuously, and at 32 it could only ever be a coloured block.
- * The driver is drawn as a separate figure from the kart — head, shirt, arms —
- * because that separation is what makes a racer read as a character.
+ * Modelled once and rendered from nine angles rather than drawn nine times.
+ * The proportions are what carry it: wide track, low chassis, and a driver who
+ * sits high enough to read as a person rather than as cargo.
  */
-function drawBody(b: Bitmap, spec: KartSpec, dirIndex: number): void {
-  const theta = (dirIndex / (UNIQUE_DIRECTIONS - 1)) * Math.PI
-  const side = Math.abs(Math.sin(theta))
-  const facingUs = (1 - Math.cos(theta)) / 2
-  const cx = 32
-  const lean = side * 4 * (dirIndex > 4 ? -1 : 1)
+function kartBoxes(spec: KartSpec): Box[] {
+  const body = spec.body
+  const trim = spec.trim
+  const shirt = spec.shirt
+  const skin = spec.driver
 
-  // A kart is longer than it is wide, so it covers more screen side-on.
-  const halfW = 15 + side * 7
+  return [
+    // wheels — rear pair wider and taller, as on a real kart
+    { at: v(-9.4, 3.6, -6.5), size: v(2.6, 3.6, 3.6), colour: TYRE },
+    { at: v(9.4, 3.6, -6.5), size: v(2.6, 3.6, 3.6), colour: TYRE },
+    { at: v(-8.6, 3.0, 7.6), size: v(2.1, 3.0, 3.0), colour: TYRE },
+    { at: v(8.6, 3.0, 7.6), size: v(2.1, 3.0, 3.0), colour: TYRE },
+    // hubs, so the wheels are not featureless blocks
+    { at: v(-9.4, 3.6, -6.5), size: v(2.9, 1.5, 1.5), colour: RIM },
+    { at: v(9.4, 3.6, -6.5), size: v(2.9, 1.5, 1.5), colour: RIM },
 
-  // No contact shadow baked in: the renderer lays a real one on the road, so a
-  // painted-on ellipse would double it and would rise with the kart on a hop.
+    // chassis
+    { at: v(0, 4.2, -0.5), size: v(6.8, 2.4, 11), colour: body },
+    { at: v(0, 2.4, -0.5), size: v(7.2, 1.0, 10.5), colour: trim },
+    // side pods bridging out to the wheels
+    { at: v(-7.6, 3.8, -2.0), size: v(1.8, 1.7, 6.5), colour: trim },
+    { at: v(7.6, 3.8, -2.0), size: v(1.8, 1.7, 6.5), colour: trim },
+    // nose
+    { at: v(0, 3.4, 8.4), size: v(4.6, 1.4, 3.6), colour: body },
+    { at: v(0, 2.6, 10.6), size: v(5.4, 0.8, 1.4), colour: scaleRgb(body, 1.25) },
+    // engine block and exhausts at the back
+    { at: v(0, 5.6, -9.4), size: v(4.4, 2.6, 1.8), colour: trim },
+    { at: v(-2.6, 7.4, -10.2), size: v(0.7, 0.7, 2.2), colour: METAL },
+    { at: v(2.6, 7.4, -10.2), size: v(0.7, 0.7, 2.2), colour: METAL },
 
-  // Rear wheels, set outside the shell so the kart has a stance.
-  wheel(b, cx - halfW - 2, 47, 4, 8 - side * 2)
-  wheel(b, cx + halfW + 2, 47, 4, 8 - side * 2)
+    // seat
+    { at: v(0, 8.4, -4.6), size: v(3.9, 4.0, 1.1), colour: trim },
 
-  // Shell, with a darker skirt along the bottom.
-  panel(b, cx - halfW, 36, cx + halfW, 52, spec.body)
-  box(b, cx - halfW, 47, cx + halfW, 52, spec.trim)
-  box(b, cx - halfW, 36, cx + halfW, 38, scaleRgb(spec.body, 1.25))
+    // driver
+    { at: v(0, 9.4, -0.8), size: v(3.4, 3.4, 2.4), colour: shirt },
+    { at: v(-4.0, 9.8, 1.6), size: v(1.1, 1.1, 3.6), colour: shirt },
+    { at: v(4.0, 9.8, 1.6), size: v(1.1, 1.1, 3.6), colour: shirt },
+    { at: v(-4.1, 9.2, 4.8), size: v(1.3, 1.3, 1.2), colour: GLOVE },
+    { at: v(4.1, 9.2, 4.8), size: v(1.3, 1.3, 1.2), colour: GLOVE },
+    // steering wheel
+    { at: v(0, 9.6, 5.4), size: v(3.0, 0.5, 0.9), colour: 0x2a2a34 },
 
-  if (facingUs < 0.45) {
-    // Engine block and exhausts, visible only from behind.
-    panel(b, cx - halfW + 6, 30, cx + halfW - 6, 40, spec.trim)
-    box(b, cx - halfW + 2, 30, cx - halfW + 6, 37, METAL)
-    box(b, cx + halfW - 6, 30, cx + halfW - 2, 37, METAL)
-  }
-
-  // Seat back.
-  panel(b, cx - 10 + lean, 26, cx + 10 + lean, 40, spec.trim)
-
-  // Driver: shirt, then arms out to the wheel, then head.
-  panel(b, cx - 9 + lean, 20, cx + 9 + lean, 34, spec.shirt)
-  panel(b, cx - 13 + lean, 24, cx - 8 + lean, 31, spec.shirt)
-  panel(b, cx + 8 + lean, 24, cx + 13 + lean, 31, spec.shirt)
-  box(b, cx - 13 + lean, 29, cx - 9 + lean, 31, spec.driver)
-  box(b, cx + 9 + lean, 29, cx + 13 + lean, 31, spec.driver)
-
-  panel(b, cx - 8 + lean, 8, cx + 8 + lean, 22, spec.driver)
-
-  // Helmet, with a peak that reads as a silhouette at any size.
-  panel(b, cx - 9 + lean, 4, cx + 9 + lean, 14, spec.body)
-  box(b, cx - 9 + lean, 4, cx + 9 + lean, 6, scaleRgb(spec.body, 1.3))
-
-  if (facingUs > 0.55) {
-    box(b, cx - 10 + lean, 13, cx + 10 + lean, 15, spec.trim)   // peak, seen head-on
-    box(b, cx - 6 + lean, 16, cx + 6 + lean, 19, GLASS)          // goggles
-    box(b, cx - 3 + lean, 20, cx + 3 + lean, 21, scaleRgb(spec.driver, 0.7))
-  } else if (facingUs > 0.2) {
-    box(b, cx + 1 + lean, 16, cx + 7 + lean, 19, GLASS)
-  }
+    // Head, then a helmet that sits BACK on it. The first version centred the
+    // helmet on the head and swallowed it whole, so every racer was faceless.
+    { at: v(0, 13.2, -0.6), size: v(2.6, 2.5, 2.5), colour: skin },
+    { at: v(0, 15.1, -1.1), size: v(3.0, 2.0, 2.4), colour: body },
+    { at: v(0, 14.6, 1.7), size: v(2.9, 0.45, 1.5), colour: scaleRgb(body, 0.65) },
+    { at: v(0, 13.3, 1.9), size: v(2.2, 0.9, 0.5), colour: GLASS },
+  ]
 }
+
+const VIEW = { pitch: -0.32, scale: 2.42, lift: -8.6 }
 
 function frameFor(spec: KartSpec, dirIndex: number): Bitmap {
-  const b = transparent()
-  drawBody(b, spec, dirIndex)
-  return b
-}
-
-function shiftUp(b: Bitmap, by: number): void {
-  const row = b.width * 4
-  b.data.copyWithin(0, by * row)
-  b.data.fill(0, b.data.length - by * row)
+  return renderModel(kartBoxes(spec), {
+    size: SPRITE_SIZE,
+    // 0 looks at the back of the kart, 8 looks it in the face.
+    yaw: (dirIndex / (UNIQUE_DIRECTIONS - 1)) * Math.PI,
+    pitch: VIEW.pitch,
+    scale: VIEW.scale,
+    lift: VIEW.lift,
+  })
 }
 
 export function buildKartFrames(spec: KartSpec): Bitmap[] {
   const frames: Bitmap[] = []
   for (let i = 0; i < UNIQUE_DIRECTIONS; i++) frames.push(frameFor(spec, i))
 
-  // Hop: the rear view lifted. The shadow stays behind on the road, drawn by
-  // the renderer rather than painted into the frame.
-  const hop = frameFor(spec, 0)
-  shiftUp(hop, 10)
-  frames.push(hop)
+  // Hop: seen from behind with the wheels tucked up under the chassis.
+  const hopped = kartBoxes(spec).map((b) =>
+    Math.abs(b.at.x) > 8 && b.at.y < 5 ? { ...b, at: v(b.at.x * 0.86, b.at.y + 1.4, b.at.z) } : b,
+  )
+  frames.push(renderModel(hopped, { size: SPRITE_SIZE, yaw: 0, pitch: VIEW.pitch, scale: VIEW.scale, lift: VIEW.lift }))
 
+  // Spin-out: two frames from a steeper angle, tilted by rolling the model.
   frames.push(frameFor(spec, 3))
   frames.push(frameFor(spec, 6))
 
-  const squash = transparent()
-  panel(squash, 10, 46, 54, 54, spec.body)
-  box(squash, 10, 51, 54, 54, spec.trim)
-  frames.push(squash)
+  // Squashed flat by a lightning bolt.
+  const squashed = kartBoxes(spec).map((b) => ({
+    ...b,
+    at: v(b.at.x, b.at.y * 0.28, b.at.z),
+    size: v(b.size.x * 1.12, Math.max(0.5, b.size.y * 0.28), b.size.z * 1.12),
+  }))
+  frames.push(renderModel(squashed, { size: SPRITE_SIZE, yaw: 0, pitch: VIEW.pitch, scale: VIEW.scale, lift: VIEW.lift }))
 
   return frames
 }
