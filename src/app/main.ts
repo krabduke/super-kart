@@ -80,6 +80,8 @@ async function boot(): Promise<void> {
     loadFrame('pickup_coin'),
     loadFrame('pickup_spark'),
     loadFrame('pickup_flame'),
+    loadFrame('pickup_shadow'),
+    loadFrame('pickup_speedline'),
   ])
 
   const fontImage = await loadImage(`/assets/${atlas.font.file}`)
@@ -190,10 +192,27 @@ async function boot(): Promise<void> {
     return { pos: racer.pos, width: size, height: size, texture, mirror }
   }
 
-  /** Drift sparks and boost flames, behind the kart, in world space. */
+  /** Drift sparks, boost flames, and the shadow that keeps a kart on the road. */
   function effectsFor(racer: Racer, time: number, list: Billboard[]): void {
     const behind = v3(-cos(racer.heading), 0, -sin(racer.heading))
     const across = v3(-behind.z, 0, behind.x)
+
+    // The shadow stays on the ROAD while the kart leaves it. Baked into the
+    // sprite it rose with every hop, which is what made jumps look weightless.
+    const shadow = textures.get('pickup_shadow')
+    if (shadow) {
+      const frame = track.frameAt(racer.sHint)
+      const surface = track.query(racer.pos, racer.sHint).surface
+      const height = Math.max(0, racer.hopHeight)
+      const shrink = 1 / (1 + height * 0.05)
+      list.push({
+        pos: add(surface, scale(frame.up, 0.35)),
+        width: 20 * shrink, height: 20 * shrink,
+        texture: shadow, mirror: false,
+        tint: [0.06, 0.05, 0.12],
+        flat: true, normal: frame.up, forward: frame.forward,
+      })
+    }
 
     if (racer.drift.phase === 'drift' && racer.grounded) {
       const spark = textures.get('pickup_spark')
@@ -321,6 +340,24 @@ async function boot(): Promise<void> {
       quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140, height: 6 }, [0.1, 0.1, 0.22])
       quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140 * charge, height: 6 },
         charge >= 1 ? [1, 0.92, 0.35] : [0.95, 0.4, 0.95])
+    }
+
+    // Speed lines while boosting: drawn from the edges inward, which reads as
+    // motion without obscuring the road you are trying to steer along.
+    const line = textures.get('pickup_speedline')
+    if (line && p.boost > 0.02) {
+      const strength = Math.min(1, p.boost / 0.5)
+      for (let i = 0; i < 10; i++) {
+        const seed = (i * 2654435761) >>> 0
+        const side = i % 2 === 0 ? -1 : 1
+        const drift = ((seed >>> 8) % 100) / 100
+        const x = FRAME_WIDTH / 2 + side * (110 + drift * 120)
+        const y = 40 + ((seed >>> 3) % 260) + ((time * 260) % 60)
+        quads.texture(
+          { x, y: y % (FRAME_HEIGHT - 40), width: 4, height: 26 + strength * 26 },
+          line, false, [0.85, 0.95, 1],
+        )
+      }
     }
 
     // countdown and finish

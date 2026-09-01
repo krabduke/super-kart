@@ -68,7 +68,8 @@ function drawBody(b: Bitmap, spec: KartSpec, dirIndex: number): void {
   // A kart is longer than it is wide, so it covers more screen side-on.
   const halfW = 15 + side * 7
 
-  ellipse(b, cx, 57, halfW + 3, 3.2, OUTLINE)
+  // No contact shadow baked in: the renderer lays a real one on the road, so a
+  // painted-on ellipse would double it and would rise with the kart on a hop.
 
   // Rear wheels, set outside the shell so the kart has a stance.
   wheel(b, cx - halfW - 2, 47, 4, 8 - side * 2)
@@ -127,10 +128,10 @@ export function buildKartFrames(spec: KartSpec): Bitmap[] {
   const frames: Bitmap[] = []
   for (let i = 0; i < UNIQUE_DIRECTIONS; i++) frames.push(frameFor(spec, i))
 
-  // Hop: the rear view lifted, its shadow left behind on the road.
+  // Hop: the rear view lifted. The shadow stays behind on the road, drawn by
+  // the renderer rather than painted into the frame.
   const hop = frameFor(spec, 0)
   shiftUp(hop, 10)
-  ellipse(hop, 32, 57, 12, 2.4, OUTLINE)
   frames.push(hop)
 
   frames.push(frameFor(spec, 3))
@@ -139,7 +140,6 @@ export function buildKartFrames(spec: KartSpec): Bitmap[] {
   const squash = transparent()
   panel(squash, 10, 46, 54, 54, spec.body)
   box(squash, 10, 51, 54, 54, spec.trim)
-  ellipse(squash, 32, 57, 24, 2.4, OUTLINE)
   frames.push(squash)
 
   return frames

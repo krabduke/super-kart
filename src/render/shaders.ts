@@ -187,9 +187,15 @@ void main() {
     float lambert = 0.72 + 0.28 * clamp(vNormal.y, 0.0, 1.0);
     colour *= lambert;
   } else {
+    // Rails very close to the eye are dropped entirely. On a banked corner the
+    // chase camera can pass within a metre of the barrier, and a single star
+    // then fills the screen and hides the track you are steering along.
+    if (vDist < 26.0) discard;
     float keep = 0.0;
     colour = railColour(keep);
     if (keep < 0.5) discard;
+    // Fade the last few metres in, so they do not pop.
+    if (vDist < 44.0 && fract(sin(vAlong * 12.9898) * 43758.5453) > (vDist - 26.0) / 18.0) discard;
   }
 
   float fog = smoothstep(uFogStart, uFogEnd, vDist);

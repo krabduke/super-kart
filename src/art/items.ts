@@ -200,3 +200,27 @@ export function buildFlame(): Bitmap {
   }
   return b
 }
+
+/** A soft-edged dark blob, laid flat on the road under each kart. */
+export function buildShadow(): Bitmap {
+  const b = createBitmap(32, 32, 0x000000, 0)
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const dx = (x - 15.5) / 15
+      const dy = (y - 15.5) / 15
+      if (dx * dx + dy * dy <= 1) setPixel(b, x, y, 0x000000)
+    }
+  }
+  return b
+}
+
+/** Radial streaks, drawn over the screen while boosting. */
+export function buildSpeedLine(): Bitmap {
+  const b = createBitmap(8, 48, 0x000000, 0)
+  for (let y = 0; y < 48; y++) {
+    const t = y / 47
+    const half = Math.max(0, Math.round(3 * (1 - Math.abs(t - 0.5) * 2)))
+    for (let x = 4 - half; x <= 3 + half; x++) setPixel(b, x, y, 0xffffff)
+  }
+  return b
+}

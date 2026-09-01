@@ -20,6 +20,11 @@ export type Billboard = {
   texture: WebGLTexture
   mirror: boolean
   tint?: [number, number, number]
+  /** lie the quad flat on the surface instead of standing it up */
+  flat?: boolean
+  /** surface normal and forward, required when `flat` is set */
+  normal?: Vec3
+  forward?: Vec3
 }
 
 export class SceneRenderer {
@@ -175,17 +180,33 @@ export class SceneRenderer {
         ((a.pos.x - camera.eye.x) ** 2 + (a.pos.y - camera.eye.y) ** 2 + (a.pos.z - camera.eye.z) ** 2),
     )
     for (const b of sorted) {
-      // Face the camera, but keep the sprite upright in the world: a fully
-      // camera-aligned billboard tips over with the camera on a banked turn.
-      const flat = normalise({ x: forward.x, y: 0, z: forward.z })
-      const bRight = normalise(cross(flat, { x: 0, y: 1, z: 0 }))
-      const bUp = { x: 0, y: 1, z: 0 }
-      const hx = scale(bRight, b.width / 2)
-      const hy = scale(bUp, b.height)
-      const bl = sub(b.pos, hx)
-      const br = add(b.pos, hx)
-      const tl = add(bl, hy)
-      const tr = add(br, hy)
+      let bl: Vec3
+      let br: Vec3
+      let tl: Vec3
+      let tr: Vec3
+
+      if (b.flat && b.normal && b.forward) {
+        // Lying on the road: spanned by the surface's own forward and right, so
+        // a shadow follows the camber of a banked corner instead of hovering.
+        const right = normalise(cross(b.forward, b.normal))
+        const hx = scale(right, b.width / 2)
+        const hz = scale(b.forward, b.height / 2)
+        bl = sub(sub(b.pos, hx), hz)
+        br = sub(add(b.pos, hx), hz)
+        tl = add(sub(b.pos, hx), hz)
+        tr = add(add(b.pos, hx), hz)
+      } else {
+        // Face the camera, but keep the sprite upright in the world: a fully
+        // camera-aligned billboard tips over on a banked turn.
+        const level = normalise({ x: forward.x, y: 0, z: forward.z })
+        const bRight = normalise(cross(level, { x: 0, y: 1, z: 0 }))
+        const hx = scale(bRight, b.width / 2)
+        const hy = scale({ x: 0, y: 1, z: 0 }, b.height)
+        bl = sub(b.pos, hx)
+        br = add(b.pos, hx)
+        tl = add(bl, hy)
+        tr = add(br, hy)
+      }
       const u0 = b.mirror ? 1 : 0
       const u1 = b.mirror ? 0 : 1
       gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuffer)

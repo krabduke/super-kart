@@ -3,7 +3,7 @@ import { buildKartFrames, FRAME_NAMES } from './kart'
 import { CHARACTERS } from './characters'
 import { writePng } from './png'
 import { buildFontAtlas, CELL_W, CELL_H, COLUMNS, CHARSET } from './font'
-import { buildItemIcon, buildItemBox, buildCoin, buildSpark, buildFlame, ITEM_SPRITES } from './items'
+import { buildItemIcon, buildItemBox, buildCoin, buildSpark, buildFlame, buildShadow, buildSpeedLine, ITEM_SPRITES } from './items'
 
 const OUT = 'public/assets'
 
@@ -26,7 +26,7 @@ for (const kind of ITEM_SPRITES) {
   writePng(`${OUT}/items/${kind}.png`, bitmap)
   frames[`item_${kind}`] = { file: `items/${kind}.png`, w: bitmap.width, h: bitmap.height }
 }
-for (const [name, bitmap] of [['itembox', buildItemBox()], ['coin', buildCoin()], ['spark', buildSpark()], ['flame', buildFlame()]] as const) {
+for (const [name, bitmap] of [['itembox', buildItemBox()], ['coin', buildCoin()], ['spark', buildSpark()], ['flame', buildFlame()], ['shadow', buildShadow()], ['speedline', buildSpeedLine()]] as const) {
   writePng(`${OUT}/items/${name}.png`, bitmap)
   frames[`pickup_${name}`] = { file: `items/${name}.png`, w: bitmap.width, h: bitmap.height }
 }
