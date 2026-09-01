@@ -3,11 +3,14 @@
  * Units: world units and ticks (1 tick = 1/60s). Angles in trig units (4096 = full turn).
  */
 export const TUNING = {
-  accel: 0.0115,
-  brakeAccel: -0.026,
+  // Rainbow Road's centreline is ~2144 units round. At 1.2 units/tick that is
+  // a ~30 second lap. Acceleration is set so a standing start reaches 95% of
+  // top speed in about 2.5s: the asymptotic model needs a = 3 * maxSpeed / t.
+  accel: 0.024,
+  brakeAccel: -0.032,
   coastFriction: 0.988,
   overspeedDecay: 0.08,
-  maxSpeed: 1.7,
+  maxSpeed: 1.2,
 
   steerRateLow: 9.0,
   steerRateHigh: 3.4,
@@ -16,16 +19,16 @@ export const TUNING = {
   hopTicks: 12,
   hopPeakHeight: 3.2,
   driftYawBonus: 1.85,
-  driftMinSpeed: 0.55,
+  driftMinSpeed: 0.5,
   miniTurboTicks: 45,
-  boostImpulse: 0.46,
+  boostImpulse: 0.3,
   boostDecayTicks: 40,
 
   respawnFallTicks: 36,
   respawnHoldTicks: 54,
 
   offRoadSpeedMul: 0.55,
-  boostPanelImpulse: 0.6,
+  boostPanelImpulse: 0.35,
 }
 
 export type Tuning = typeof TUNING

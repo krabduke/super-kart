@@ -29,10 +29,15 @@ function ovalBand(x: number, y: number): { dist: number; angle: number } {
 function scatterStars(b: Bitmap, stepX: number, stepY: number, mask: number): void {
   for (let y = 0; y < b.height; y += stepY) {
     for (let x = 0; x < b.width; x += stepX) {
-      const h = (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) >>> 0
+      // Two mixed hashes: a single hash of (x, y) leaves visible columns where
+      // one factor dominates, and a column of stars in the sky reads as a bug.
+      let h = (Math.imul(x + 1, 374761393) + Math.imul(y + 1, 668265263)) >>> 0
+      h = (h ^ (h >>> 13)) >>> 0
+      h = Math.imul(h, 1274126177) >>> 0
+      h = (h ^ (h >>> 16)) >>> 0
       if ((h & mask) !== 0) continue
-      const colour = (h >> 8) & 1 ? PALETTE.star : PALETTE.starDim
-      setPixel(b, x + (h & 3), y + ((h >> 2) & 5), colour)
+      const colour = (h >> 9) & 1 ? PALETTE.star : PALETTE.starDim
+      setPixel(b, x + (h & 3), y + ((h >>> 2) & 3), colour)
     }
   }
 }
@@ -58,14 +63,17 @@ export function buildRainbowRoad(): { road: Bitmap; surface: Bitmap; sky: Bitmap
       const t = (angle + Math.PI * 3) / TWO_PI // 0..1 round the loop, never negative
 
       // Stripes run ACROSS the direction of travel and cycle as you drive.
-      const band = Math.floor(t * stripes * 24) % stripes
+      const band = Math.floor(t * stripes * 30) % stripes
       const onBoost = boostAngles.some((a) => wrapNear(angle, a) < 0.05)
-      const atLine = wrapNear(angle, Math.PI / 2) < 0.018
+      const atLine = wrapNear(angle, Math.PI / 2) < 0.032
 
       let colour: number
       if (atLine) {
-        colour =
-          (Math.floor(dist / 8) + Math.floor(x / 8)) % 2 === 0 ? PALETTE.checkerA : PALETTE.checkerB
+        // Checker both across the road AND along it. Using world x for the
+        // second axis skews the squares into diagonals as the oval turns.
+        const along = Math.floor((t * 2144) / 9)
+        const across = Math.floor((dist + HALF_WIDTH) / 9)
+        colour = (along + across) % 2 === 0 ? PALETTE.checkerA : PALETTE.checkerB
       } else if (edge) {
         colour = Math.floor(t * 240) % 2 === 0 ? PALETTE.edgeLight : PALETTE.edgeDark
       } else if (onBoost) {
