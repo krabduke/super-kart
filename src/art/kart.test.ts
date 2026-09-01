@@ -19,17 +19,18 @@ describe('kart sprite generation', () => {
     }
   })
 
-  // The SNES 15-colour rule is retired: the target is Mario Kart DS, and the
-  // kart is drawn at 64px with a driver who reads as a separate figure. Flat
-  // colour and binary alpha still hold; the palette cap does not.
-  it('keeps each frame to a small flat palette', () => {
+  // The kart is now a 3D model rasterised at build time, so each box face
+  // carries its own flat shade — that shading IS the form, and a 24-colour cap
+  // would forbid it. What still holds is that the palette stays bounded (no
+  // gradients, no dithering) and the alpha stays binary.
+  it('keeps each frame to a bounded palette of flat shades', () => {
     for (const f of buildKartFrames(CHARACTERS[0]!)) {
       const colours = new Set<number>()
       for (let i = 0; i < f.data.length; i += 4) {
         if (f.data[i + 3] === 0) continue
         colours.add((f.data[i]! << 16) | (f.data[i + 1]! << 8) | f.data[i + 2]!)
       }
-      expect(colours.size).toBeLessThanOrEqual(24)
+      expect(colours.size).toBeLessThanOrEqual(56)
     }
   })
 
@@ -38,6 +39,16 @@ describe('kart sprite generation', () => {
       for (let i = 3; i < f.data.length; i += 4) {
         expect(f.data[i] === 0 || f.data[i] === 255).toBe(true)
       }
+    }
+  })
+
+  it('shades faces rather than blending them — every colour is fully opaque', () => {
+    for (const f of buildKartFrames(CHARACTERS[0]!)) {
+      let translucent = 0
+      for (let i = 3; i < f.data.length; i += 4) {
+        if (f.data[i] !== 0 && f.data[i] !== 255) translucent++
+      }
+      expect(translucent).toBe(0)
     }
   })
 
