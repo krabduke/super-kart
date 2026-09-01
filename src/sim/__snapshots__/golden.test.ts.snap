@@ -1,0 +1,24 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden replay > traces the committed trajectory 1`] = `
+[
+  "t   0 x531.98 y784.00 f2021.5 v0.0240 grounded",
+  "t  50 x495.54 y780.27 f2152.5 v0.7717 grounded",
+  "t 100 x442.44 y767.53 f2243.6 v1.0440 grounded",
+  "t 150 x390.81 y748.24 f2320.4 v1.1432 grounded",
+  "t 200 x362.55 y734.96 f2352.7 v0.0000 grounded FALLING",
+  "t 250 x362.55 y734.96 f2352.7 v0.0000 grounded FALLING",
+  "t 300 x357.75 y784.24 f2381.4 v0.5713 hop",
+  "t 350 x322.47 y764.54 f2551.5 v0.9711 drift",
+  "t 400 x276.31 y738.76 f2723.6 v1.1166 drift",
+  "t 450 x240.97 y690.00 f2831.5 v1.1696 boost",
+  "t 500 x222.01 y633.75 f2894.2 v1.1889 grounded",
+  "t 550 x219.48 y624.57 f2902.8 v0.0000 grounded FALLING",
+  "t 600 x160.99 y626.98 f2829.5 v0.0240 grounded",
+  "t 650 x155.70 y604.25 f2960.5 v0.7717 grounded",
+  "t 700 x151.43 y557.82 f3051.6 v1.0440 grounded",
+  "t 750 x153.28 y495.40 f3128.4 v1.1432 grounded",
+  "t 800 x161.77 y430.10 f3192.4 v1.1793 grounded",
+  "t 850 x175.41 y372.36 f3254.7 v1.1925 grounded",
+]
+`;
