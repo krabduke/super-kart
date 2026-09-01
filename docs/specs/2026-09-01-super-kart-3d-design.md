@@ -135,10 +135,42 @@ the real game through a debug handle (`window.__kart`) that exposes simulation
 state, single-steps ticks, and reads frames back out of the framebuffer to a
 dev-only endpoint — Playwright's page screenshot times out against this canvas.
 
-## 7. Where it stands
+## 7. Race systems
 
-Built: the 3D track model, the circuit, the renderer, kart physics with gravity
-and jumps, drift and mini-turbo, respawn, chase camera, generated minimap.
+**Bots** emit `InputSnapshot`s and run the identical physics as the player, so
+they cannot cheat and any bot run is recordable. They brake by comparing the
+steering a corner *demands* against what the kart can produce at its current
+speed — a fixed threshold only ever fits the circuit it was tuned on, and bots
+calibrated on Rainbow Road fell off both tighter courses.
 
-Not built: items, coins, AI opponents, lap and position logic, characters as
-stats, audio, split-screen, Battle, and further tracks.
+**Items** are drawn from a table indexed by finishing position. That asymmetry
+is the catch-up mechanic, not a flourish: the leader draws bananas, the back of
+the field draws lightning. Projectiles are stored in track-relative coordinates
+so they follow the road rather than flying off it.
+
+**Coins** raise top speed, capped at ten, and a hit costs three. Clean driving
+is therefore faster, which is what makes contact matter.
+
+**Collisions** resolve in proportion to the *other* kart's mass, so weight means
+something beyond a number on the select screen.
+
+**Grand Prix** runs all four courses for 9/6/3/1 points, with ties broken on the
+most recent race so a final round decides rather than confirms.
+
+## 8. Audio
+
+A chip synth — two pulse voices, a triangle, a noise channel. No sample files:
+music is note data, effects are envelopes. Voices are created on demand and
+disposed when they end, and the noise buffer is filled from xorshift rather
+than `Math.random`, so an audio problem is reproducible.
+
+Events are detected by diffing simulation state between ticks, never by `sim/`
+calling into audio. The simulation has no idea sound exists.
+
+## 9. Where it stands
+
+Playable end to end: character select, course select or Grand Prix, a countdown
+with a rocket start, three laps against seven bots with items and coins, live
+positions, a results screen and championship standings.
+
+Not built: split-screen, Battle mode, ghost replays as a mode.
