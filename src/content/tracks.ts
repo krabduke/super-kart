@@ -1,5 +1,7 @@
 import type { ControlPoint } from '../sim/spline'
-import { buildCircuit, measureCircuit, type CircuitParams } from './track-builder'
+import { measureCircuit } from './track-builder'
+import { PathBuilder } from './path-builder'
+import { v3 } from '../sim/vec'
 
 /** Everything the shaders need to make one track look unlike the others. */
 export type TrackTheme = {
@@ -31,34 +33,86 @@ export type TrackDefinition = {
   theme: TrackTheme
 }
 
-function circuit(params: CircuitParams): ControlPoint[] {
-  return buildCircuit(params)
+/**
+ * Layouts are driven like a pen — straights, sweepers, hairpins, chicanes —
+ * then closed by solving for the straight lengths. Corners fix every heading,
+ * so a straight's direction never changes when its length does, which makes
+ * closure exact rather than a matter of hand-tuning.
+ */
+const layouts: Record<string, () => ControlPoint[]> = {
+  // A long start straight, two 90s, a slow left into a hairpin, then a fast
+  // sweeper back onto the straight.
+  'rainbow-road': () => new PathBuilder(v3(0, 120, 0), 0, 56)
+    .straight(560, { rise: 24 })
+    .right(90, 200, { rise: 16 })
+    .straight(430, { rise: 14 })
+    .right(90, 175)
+    .straight(300, { rise: -18 })
+    .left(55, 135)
+    .right(175, 88, { rise: -22, width: 46 })
+    .straight(330, { width: 56 })
+    .right(60, 205, { rise: 12 })
+    .straight(250, { rise: -14 })
+    .closeLoop().build(),
+
+  // The fast one: very long straights, wide radii, almost no elevation.
+  'sunset-coast': () => new PathBuilder(v3(0, 60, 0), 0, 64)
+    .straight(620)
+    .right(85, 260, { rise: 15 })
+    .straight(480)
+    .right(55, 300)
+    .straight(260, { rise: -15 })
+    .left(45, 200)
+    .right(100, 180, { width: 54 })
+    .straight(420, { width: 64 })
+    .right(90, 230)
+    .straight(300)
+    .right(75, 210)
+    .closeLoop().build(),
+
+  // The climb: steep rises, tight radii, a narrow section over the summit.
+  'frost-peaks': () => new PathBuilder(v3(0, 180, 0), 0, 52)
+    .straight(300, { rise: 40 })
+    .right(110, 120, { rise: 30 })
+    .straight(220)
+    .left(70, 110, { rise: -20 })
+    .right(130, 100, { width: 44 })
+    .straight(260, { rise: -40, width: 52 })
+    .right(95, 140, { rise: 20 })
+    .straight(180)
+    .left(55, 120)
+    .right(150, 105, { rise: -30 })
+    .straight(240)
+    .closeLoop().build(),
+
+  // The technical one: two chicanes and no room to relax.
+  'neon-grid': () => new PathBuilder(v3(0, 90, 0), 0, 50)
+    .straight(420, { rise: 18 })
+    .right(90, 130)
+    .straight(280, { rise: 12 })
+    .left(80, 100, { width: 44 })
+    .right(80, 100, { width: 50, rise: -10 })
+    .straight(300)
+    .right(120, 115, { rise: -14 })
+    .left(60, 110)
+    .right(100, 125, { rise: 10 })
+    .straight(340)
+    .right(110, 135, { rise: -16 })
+    .straight(240)
+    .closeLoop().build(),
+}
+
+function circuit(id: string): ControlPoint[] {
+  const make = layouts[id]
+  if (!make) throw new Error(`tracks: no layout for "${id}"`)
+  return make()
 }
 
 const RAINBOW_ROAD: TrackDefinition = {
   id: 'rainbow-road',
   name: 'RAINBOW ROAD',
   laps: 3,
-  controlPoints: circuit({
-    points: 40,
-    baseRadius: 520,
-    zSquash: 0.9,
-    radiusHarmonics: [
-      { amplitude: 120, frequency: 2, phase: 0.5 },
-      { amplitude: 40, frequency: 3, phase: -0.8 },
-      { amplitude: 35, frequency: 5, phase: 2.1 },
-    ],
-    baseHeight: 120,
-    heightHarmonics: [
-      { amplitude: 38, frequency: 1, phase: 0.3 },
-      { amplitude: 18, frequency: 3, phase: 1.2 },
-      { amplitude: 10, frequency: 2, phase: -0.6 },
-    ],
-    halfWidth: 52,
-    halfWidthVariation: { amplitude: 10, frequency: 3, phase: 0.4 },
-    bankScale: 90,
-    maxBank: 0.38,
-  }),
+  controlPoints: circuit('rainbow-road'),
   theme: {
     roadHue: [0.88, 0.14],
     roadSaturation: 0.66,
@@ -82,25 +136,7 @@ const SUNSET_COAST: TrackDefinition = {
   id: 'sunset-coast',
   name: 'SUNSET COAST',
   laps: 3,
-  controlPoints: circuit({
-    points: 36,
-    baseRadius: 610,
-    zSquash: 0.72,
-    radiusHarmonics: [
-      { amplitude: 150, frequency: 1, phase: 1.1 },
-      { amplitude: 70, frequency: 2, phase: 0.2 },
-      { amplitude: 26, frequency: 4, phase: -1.4 },
-    ],
-    baseHeight: 60,
-    heightHarmonics: [
-      { amplitude: 22, frequency: 1, phase: -0.9 },
-      { amplitude: 9, frequency: 2, phase: 0.5 },
-    ],
-    halfWidth: 62,
-    halfWidthVariation: { amplitude: 8, frequency: 2, phase: 1 },
-    bankScale: 70,
-    maxBank: 0.3,
-  }),
+  controlPoints: circuit('sunset-coast'),
   theme: {
     roadHue: [0.06, 0.02],
     roadSaturation: 0.18,
@@ -124,29 +160,7 @@ const FROST_PEAKS: TrackDefinition = {
   id: 'frost-peaks',
   name: 'FROST PEAKS',
   laps: 3,
-  controlPoints: circuit({
-    points: 44,
-    baseRadius: 470,
-    zSquash: 1,
-    radiusHarmonics: [
-      { amplitude: 95, frequency: 2, phase: -0.3 },
-      { amplitude: 55, frequency: 3, phase: 1.7 },
-      { amplitude: 30, frequency: 6, phase: 0.4 },
-    ],
-    baseHeight: 180,
-    // Halved from the first attempt, which measured a 38% gradient — steeper
-    // than anything you can drive up, and caught as a number before it was ever
-    // rendered.
-    heightHarmonics: [
-      { amplitude: 34, frequency: 1, phase: 0.9 },
-      { amplitude: 16, frequency: 2, phase: -0.4 },
-      { amplitude: 8, frequency: 4, phase: 1.9 },
-    ],
-    halfWidth: 50,
-    halfWidthVariation: { amplitude: 9, frequency: 4, phase: -0.5 },
-    bankScale: 85,
-    maxBank: 0.36,
-  }),
+  controlPoints: circuit('frost-peaks'),
   theme: {
     roadHue: [0.55, 0.62],
     roadSaturation: 0.24,
@@ -170,27 +184,7 @@ const NEON_GRID: TrackDefinition = {
   id: 'neon-grid',
   name: 'NEON GRID',
   laps: 3,
-  controlPoints: circuit({
-    points: 48,
-    baseRadius: 500,
-    zSquash: 0.95,
-    // The seventh harmonic at 26 produced a 61-unit corner on a 96-unit road,
-    // which inverts the inside edge. Technical, not impossible.
-    radiusHarmonics: [
-      { amplitude: 74, frequency: 2, phase: 0 },
-      { amplitude: 34, frequency: 4, phase: 1.2 },
-      { amplitude: 12, frequency: 7, phase: -0.7 },
-    ],
-    baseHeight: 90,
-    heightHarmonics: [
-      { amplitude: 26, frequency: 2, phase: 0.2 },
-      { amplitude: 12, frequency: 5, phase: 1.5 },
-    ],
-    halfWidth: 48,
-    halfWidthVariation: { amplitude: 7, frequency: 5, phase: 0.9 },
-    bankScale: 80,
-    maxBank: 0.34,
-  }),
+  controlPoints: circuit('neon-grid'),
   theme: {
     roadHue: [0.78, 0.5],
     roadSaturation: 0.5,

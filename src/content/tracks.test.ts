@@ -59,3 +59,49 @@ describe.each(TRACKS)('$name geometry', (track) => {
     expect(falls).toBe(0)
   }, 30000)
 })
+
+describe.each(TRACKS)('$name layout', (track) => {
+  it('has real straights, not just a wobbly circle', () => {
+    // A straight shows up as a run of control points with almost no turn
+    // between them. The old harmonic generator could not produce one.
+    const points = track.controlPoints
+    let longestRun = 0
+    let run = 0
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i]!.pos
+      const b = points[(i + 1) % points.length]!.pos
+      const c = points[(i + 2) % points.length]!.pos
+      const h1 = Math.atan2(b.z - a.z, b.x - a.x)
+      const h2 = Math.atan2(c.z - b.z, c.x - b.x)
+      let d = h2 - h1
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      if (Math.abs(d) < 0.03) run++
+      else run = 0
+      longestRun = Math.max(longestRun, run)
+    }
+    expect(longestRun, 'no straight found').toBeGreaterThanOrEqual(4)
+  })
+
+  it('has at least one genuinely tight corner to brake for', () => {
+    const stats = measureCircuit(track.controlPoints)
+    expect(stats.minRadius).toBeLessThan(320)
+  })
+
+  it('meets its own start line', () => {
+    const points = track.controlPoints
+    const first = points[0]!.pos
+    const last = points[points.length - 1]!.pos
+    expect(Math.hypot(last.x - first.x, last.y - first.y, last.z - first.z)).toBeLessThan(60)
+  })
+
+  it('varies the road width somewhere around the lap', () => {
+    const widths = track.controlPoints.map((p) => p.halfWidth)
+    expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(3)
+  })
+
+  it('banks into its corners rather than staying flat', () => {
+    const banks = track.controlPoints.map((p) => Math.abs(p.bank))
+    expect(Math.max(...banks)).toBeGreaterThan(0.15)
+  })
+})
