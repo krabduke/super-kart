@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ANGLE_UNITS, sin, cos, angleDiff, angleFromRadians } from './trig'
+import { ANGLE_UNITS, sin, cos, angleDiff, angleFromRadians, angleFromVector } from './trig'
 
 describe('trig table', () => {
   it('has known values at the quarter turns', () => {
@@ -29,5 +29,31 @@ describe('trig table', () => {
 
   it('converts from radians', () => {
     expect(angleFromRadians(Math.PI)).toBe(ANGLE_UNITS / 2)
+  })
+})
+
+describe('angleFromVector', () => {
+  it('agrees with the engine atan2 to within a fraction of an angle unit', () => {
+    for (let a = 0; a < ANGLE_UNITS; a += 13) {
+      const rad = (a / ANGLE_UNITS) * Math.PI * 2
+      const got = angleFromVector(Math.cos(rad), Math.sin(rad))
+      const diff = Math.abs(angleDiff(got, a))
+      expect(diff, `at ${a} units`).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('lands exactly on the axes', () => {
+    expect(angleFromVector(1, 0)).toBe(0)
+    expect(angleFromVector(0, 1)).toBe(ANGLE_UNITS / 4)
+    expect(angleFromVector(-1, 0)).toBe(ANGLE_UNITS / 2)
+    expect(angleFromVector(0, -1)).toBe((ANGLE_UNITS * 3) / 4)
+  })
+
+  it('returns something rather than NaN at the origin', () => {
+    expect(angleFromVector(0, 0)).toBe(0)
+  })
+
+  it('is scale-invariant', () => {
+    expect(angleFromVector(300, 400)).toBe(angleFromVector(3, 4))
   })
 })

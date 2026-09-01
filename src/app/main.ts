@@ -1,29 +1,27 @@
 import { TrackModel } from '../sim/track3d'
-import { createKart3, stepKart3, type Kart3 } from '../sim/kart3d'
-import { RAINBOW_ROAD } from '../content/rainbow-road'
+import { TRACKS, type TrackDefinition } from '../content/tracks'
+import { advanceRace, createRace, COUNTDOWN_TICKS, type Racer, type World } from '../sim/race'
+import { aiInput, createAi } from '../sim/ai'
+import { ITEM_RULES } from '../sim/items'
 import { angleDiff, cos, sin, wrapAngle } from '../sim/trig'
-import { add, scale, v3 } from '../sim/vec'
+import { add, scale, v3, type Vec3 } from '../sim/vec'
 import type { InputSnapshot } from '../sim/world'
 import { getContext, createTexture } from '../render/gl'
 import { SceneRenderer, type Billboard } from '../render/scene'
 import { QuadRenderer } from '../render/quad'
 import { buildMinimap } from '../render/minimap'
 import { directionFrame } from '../render/sprites'
+import { drawText, ordinal, formatTime, type FontAtlas } from '../render/text'
 import { fitScreen, FRAME_WIDTH, FRAME_HEIGHT, MINIMAP } from '../render/screen'
 import { InputDevices } from '../input/devices'
 import { stepAccumulator } from './loop'
+import { CHARACTERS } from '../art/characters'
 
-const PLAYER = 'nova'
 const FRAME_NAMES = ['d0','d1','d2','d3','d4','d5','d6','d7','d8','hop','spin0','spin1','squash']
 
 const CAMERA = {
-  trail: 66,
-  height: 27,
-  lookAhead: 70,
-  lookUp: 12,
-  fovY: 0.95,
-  yawStiffness: 0.13,
-  boostFov: 0.12,
+  trail: 66, height: 27, lookAhead: 70, lookUp: 12,
+  fovY: 0.95, yawStiffness: 0.13, boostFov: 0.12,
 }
 
 function fail(message: string): never {
@@ -38,7 +36,7 @@ function fail(message: string): never {
 async function loadImage(url: string): Promise<HTMLImageElement> {
   const img = new Image()
   img.src = url
-  await img.decode().catch(() => fail(`asset failed to load: ${url}\n\nRun "npm run art" — every sprite is generated.`))
+  await img.decode().catch(() => fail(`asset failed to load: ${url}\n\nRun "npm run art".`))
   return img
 }
 
@@ -57,29 +55,77 @@ async function boot(): Promise<void> {
   window.addEventListener('resize', resize)
 
   const gl = getContext(canvas)
-  const track = new TrackModel(RAINBOW_ROAD)
 
   const atlas = (await fetch('/assets/atlas.json').then((r) => r.json()).catch(() =>
     fail('main: could not load /assets/atlas.json — run "npm run art"'),
-  )) as { frames: Record<string, { file: string }> }
+  )) as {
+    frames: Record<string, { file: string; w: number; h: number }>
+    font: { file: string; cellW: number; cellH: number; columns: number; charset: string[] }
+  }
 
-  const kartTextures = new Map<string, WebGLTexture>()
-  await Promise.all(
-    FRAME_NAMES.map(async (name) => {
-      const entry = atlas.frames[`${PLAYER}_${name}`]
-      if (!entry) fail(`main: atlas.json has no frame "${PLAYER}_${name}"`)
-      kartTextures.set(name, createTexture(gl, await loadImage(`/assets/${entry.file}`)))
-    }),
-  )
+  const textures = new Map<string, WebGLTexture>()
+  const loadFrame = async (key: string) => {
+    const entry = atlas.frames[key]
+    if (!entry) fail(`main: atlas.json has no frame "${key}" — run "npm run art"`)
+    textures.set(key, createTexture(gl, await loadImage(`/assets/${entry.file}`)))
+  }
 
-  const scene = new SceneRenderer(gl, track)
+  await Promise.all([
+    ...CHARACTERS.flatMap((c) => FRAME_NAMES.map((n) => loadFrame(`${c.id}_${n}`))),
+    ...['boost', 'shell', 'homing', 'slick', 'star', 'bolt', 'ghost', 'feather'].map((k) => loadFrame(`item_${k}`)),
+    loadFrame('pickup_itembox'),
+    loadFrame('pickup_coin'),
+    loadFrame('pickup_spark'),
+    loadFrame('pickup_flame'),
+  ])
+
+  const fontImage = await loadImage(`/assets/${atlas.font.file}`)
+  const font: FontAtlas = {
+    texture: createTexture(gl, fontImage),
+    cellW: atlas.font.cellW,
+    cellH: atlas.font.cellH,
+    columns: atlas.font.columns,
+    charset: atlas.font.charset,
+    imageWidth: fontImage.naturalWidth,
+    imageHeight: fontImage.naturalHeight,
+  }
+
   const quads = new QuadRenderer(gl)
-  const { canvas: mapCanvas, projection } = buildMinimap(track)
-  const mapTexture = createTexture(gl, mapCanvas)
+  const ids = CHARACTERS.map((c) => c.id)
 
-  let kart: Kart3 = createKart3(track, 0, 0, PLAYER)
-  let camYaw = kart.facing
+  // Everything below is rebuilt when the track changes: the mesh, the sky
+  // theme and the minimap are all derived from the track definition.
+  let definition: TrackDefinition = TRACKS[0]!
+  let track = new TrackModel(definition.controlPoints)
+  let scene = new SceneRenderer(gl, track, definition.theme)
+  let minimap = buildMinimap(track)
+  let mapTexture = createTexture(gl, minimap.canvas)
+  let world: World = createRace(track, 1, ids, definition.laps)
+  let camYaw = world.racers[0]!.facing
   let fov = CAMERA.fovY
+
+  type Mode = 'select' | 'race'
+  let mode: Mode = 'select'
+  let selected = 0
+
+  function loadTrack(index: number): void {
+    definition = TRACKS[((index % TRACKS.length) + TRACKS.length) % TRACKS.length]!
+    track = new TrackModel(definition.controlPoints)
+    scene = new SceneRenderer(gl, track, definition.theme)
+    minimap = buildMinimap(track)
+    mapTexture = createTexture(gl, minimap.canvas)
+    startRace()
+  }
+
+  function startRace(): void {
+    world = createRace(track, Date.now() & 0xffff, ids, definition.laps)
+    camYaw = world.racers[0]!.facing
+    fov = CAMERA.fovY
+  }
+
+  const previewTextures = TRACKS.map((t) =>
+    createTexture(gl, buildMinimap(new TrackModel(t.controlPoints), 192).canvas),
+  )
 
   const devices = new InputDevices()
   devices.attach(window)
@@ -90,74 +136,260 @@ async function boot(): Promise<void> {
   let running = true
   let rafId = 0
 
+  const player = (): Racer => world.racers.find((r) => r.isPlayer)!
+
   function stepCamera(): void {
-    camYaw = wrapAngle(camYaw + angleDiff(kart.facing, camYaw) * CAMERA.yawStiffness)
-    const target = CAMERA.fovY + (kart.boost > 0 ? CAMERA.boostFov : 0)
-    fov += (target - fov) * 0.08
+    const p = player()
+    camYaw = wrapAngle(camYaw + angleDiff(p.facing, camYaw) * CAMERA.yawStiffness)
+    fov += (CAMERA.fovY + (p.boost > 0 ? CAMERA.boostFov : 0) - fov) * 0.08
+  }
+
+  function kartBillboard(racer: Racer, time: number): Billboard | null {
+    const { frame, mirror } = directionFrame(racer.facing, camYaw)
+    let name = FRAME_NAMES[frame]!
+    if (racer.spinOut > 0) name = Math.floor(time * 14) % 2 === 0 ? 'spin0' : 'spin1'
+    else if (racer.drift.phase === 'hop' || !racer.grounded) name = 'hop'
+    const texture = textures.get(`${racer.characterId}_${name}`)
+    if (!texture) return null
+    const size = racer.shrunk > 0 ? 17 : 30
+    return { pos: racer.pos, width: size, height: size, texture, mirror }
+  }
+
+  /** Drift sparks and boost flames, behind the kart, in world space. */
+  function effectsFor(racer: Racer, time: number, list: Billboard[]): void {
+    const behind = v3(-cos(racer.heading), 0, -sin(racer.heading))
+    const across = v3(-behind.z, 0, behind.x)
+
+    if (racer.drift.phase === 'drift' && racer.grounded) {
+      const spark = textures.get('pickup_spark')
+      if (spark) {
+        // Colour tracks the charge, so you can see the mini-turbo coming
+        // without reading the bar: blue, then orange, then white-hot.
+        const charge = Math.min(1, racer.drift.charge / 45)
+        const tint: [number, number, number] =
+          charge >= 1 ? [1, 1, 0.85] : charge > 0.55 ? [1, 0.62, 0.18] : [0.42, 0.72, 1]
+        for (const side of [-1, 1]) {
+          const jitter = ((Math.floor(time * 40) * 37 + side * 13) % 7) / 7 - 0.5
+          const at = add(add(racer.pos, scale(behind, 9)), scale(across, side * (7 + jitter * 3)))
+          list.push({
+            pos: add(at, v3(0, 2 + jitter, 0)),
+            width: 7 + charge * 5, height: 7 + charge * 5,
+            texture: spark, mirror: false, tint,
+          })
+        }
+      }
+    }
+
+    if (racer.boost > 0) {
+      const flame = textures.get('pickup_flame')
+      if (flame) {
+        const flicker = 1 + (((Math.floor(time * 30) * 61) % 5) / 5) * 0.5
+        list.push({
+          pos: add(add(racer.pos, scale(behind, 13)), v3(0, 3, 0)),
+          width: 12, height: 15 * flicker, texture: flame, mirror: false,
+          tint: [1, 0.95, 0.7],
+        })
+      }
+    }
+  }
+
+  function worldBillboards(time: number): Billboard[] {
+    const list: Billboard[] = []
+    for (const racer of world.racers) {
+      effectsFor(racer, time, list)
+      const b = kartBillboard(racer, time)
+      if (b) list.push(b)
+    }
+
+    const box = textures.get('pickup_itembox')
+    if (box) {
+      for (const p of world.boxes) {
+        if (p.respawn > 0) continue
+        const bob = Math.sin(time * 2 + p.s) * 2
+        list.push({ pos: track.place(p.s, p.lateral, 12 + bob), width: 17, height: 17, texture: box, mirror: false })
+      }
+    }
+
+    const coin = textures.get('pickup_coin')
+    if (coin) {
+      for (const p of world.coins) {
+        if (p.respawn > 0) continue
+        // Spin by squeezing the billboard horizontally — cheaper than frames,
+        // and at this size indistinguishable from them.
+        const spin = Math.abs(Math.cos(time * 3 + p.s * 0.05))
+        list.push({ pos: track.place(p.s, p.lateral, 9), width: 2 + 11 * spin, height: 13, texture: coin, mirror: false })
+      }
+    }
+
+    for (const p of world.projectiles) {
+      const key = p.kind === 'slick' ? 'item_slick' : p.kind === 'homing' ? 'item_homing' : 'item_shell'
+      const texture = textures.get(key)
+      if (texture) {
+        list.push({ pos: track.place(p.s, p.lateral, 7), width: 15, height: 15, texture, mirror: false })
+      }
+    }
+    return list
+  }
+
+  function drawHud(time: number): void {
+    const p = player()
+    gl.disable(gl.DEPTH_TEST)
+    quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
+
+    // minimap
+    quads.solid({ x: MINIMAP.x - 3, y: MINIMAP.y - 3, width: MINIMAP.width + 6, height: MINIMAP.height + 6 }, [0.85, 0.88, 1])
+    quads.solid(MINIMAP, [0.04, 0.03, 0.12])
+    quads.texture(MINIMAP, mapTexture)
+    for (const racer of world.racers) {
+      const at = minimap.projection.toMap(racer.pos.x, racer.pos.z)
+      const size = racer.isPlayer ? 7 : 5
+      const spec = CHARACTERS.find((c) => c.id === racer.characterId)
+      const tint: [number, number, number] = racer.isPlayer
+        ? [1, 1, 1]
+        : [((spec?.body ?? 0) >> 16 & 255) / 255, ((spec?.body ?? 0) >> 8 & 255) / 255, ((spec?.body ?? 0) & 255) / 255]
+      quads.solid(
+        { x: MINIMAP.x + at.u * MINIMAP.width - size / 2, y: MINIMAP.y + at.v * MINIMAP.height - size / 2, width: size, height: size },
+        tint,
+      )
+    }
+
+    // lap + position
+    drawText(quads, font, `LAP ${Math.min(p.lap, definition.laps)}/${definition.laps}`, FRAME_WIDTH - 12, 12, { scale: 2, align: 'right' })
+    drawText(quads, font, ordinal(p.place), 14, FRAME_HEIGHT - 46, { scale: 4 })
+    drawText(quads, font, formatTime(Math.max(0, world.raceTick)), FRAME_WIDTH - 12, 36, { scale: 1.6, align: 'right' })
+
+    // item slot
+    const slot = { x: FRAME_WIDTH / 2 - 22, y: 10, width: 44, height: 44 }
+    quads.solid({ x: slot.x - 2, y: slot.y - 2, width: slot.width + 4, height: slot.height + 4 }, [0.9, 0.92, 1])
+    quads.solid(slot, [0.08, 0.07, 0.18])
+    if (p.itemRollTicks > 0) {
+      const spinning = ['boost', 'shell', 'star', 'bolt', 'slick', 'homing', 'ghost', 'feather']
+      const t = textures.get(`item_${spinning[Math.floor(time * 22) % spinning.length]}`)
+      if (t) quads.texture({ x: slot.x + 6, y: slot.y + 6, width: 32, height: 32 }, t)
+    } else if (p.item) {
+      const t = textures.get(`item_${p.item}`)
+      if (t) quads.texture({ x: slot.x + 6, y: slot.y + 6, width: 32, height: 32 }, t)
+    }
+
+    // coins
+    const coinTex = textures.get('pickup_coin')
+    if (coinTex) quads.texture({ x: 14, y: FRAME_HEIGHT - 74, width: 20, height: 20 }, coinTex)
+    drawText(quads, font, `${p.coins}`, 38, FRAME_HEIGHT - 72, { scale: 2 })
+
+    // speed and drift charge
+    const speedFrac = Math.min(1, (p.speed + p.boost) / 2.4)
+    quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140, height: 8 }, [0.1, 0.1, 0.22])
+    quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140 * speedFrac, height: 8 },
+      p.boost > 0 ? [1, 0.86, 0.25] : [0.35, 0.95, 0.95])
+    if (p.drift.phase === 'drift') {
+      const charge = Math.min(1, p.drift.charge / 45)
+      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140, height: 6 }, [0.1, 0.1, 0.22])
+      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140 * charge, height: 6 },
+        charge >= 1 ? [1, 0.92, 0.35] : [0.95, 0.4, 0.95])
+    }
+
+    // countdown and finish
+    if (world.phase === 'countdown') {
+      const seconds = Math.ceil(world.countdown / 60)
+      const label = seconds > 3 ? 'READY' : seconds > 0 ? String(seconds) : 'GO!'
+      const pulse = 6 + (1 - (world.countdown % 60) / 60) * 2
+      drawText(quads, font, label, FRAME_WIDTH / 2, FRAME_HEIGHT / 2 - 40, {
+        scale: label.length > 2 ? 4 : pulse, align: 'centre',
+        tint: seconds > 0 ? [1, 0.95, 0.4] : [0.5, 1, 0.6],
+      })
+    } else if (p.finished) {
+      drawText(quads, font, 'FINISH', FRAME_WIDTH / 2, FRAME_HEIGHT / 2 - 60, { scale: 5, align: 'centre', tint: [1, 0.9, 0.35] })
+      drawText(quads, font, `${ordinal(p.place)} PLACE`, FRAME_WIDTH / 2, FRAME_HEIGHT / 2 - 4, { scale: 2.4, align: 'centre' })
+      drawText(quads, font, 'PRESS R TO RESTART', FRAME_WIDTH / 2, FRAME_HEIGHT / 2 + 36, { scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1] })
+    }
   }
 
   function render(time: number): void {
-    const frame = track.frameAt(kart.sHint)
-    const up = frame.up
+    if (mode === 'select') {
+      gl.viewport(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
+      gl.clearColor(0.05, 0.04, 0.13, 1)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      drawSelect(time / 1000)
+      return
+    }
+    const p = player()
+    const frame = track.frameAt(p.sHint)
+    const up: Vec3 = frame.up
     const back = v3(-cos(camYaw), 0, -sin(camYaw))
     const ahead = v3(cos(camYaw), 0, sin(camYaw))
-
-    const eye = add(add(kart.pos, scale(back, CAMERA.trail)), scale(up, CAMERA.height))
-    const look = add(add(kart.pos, scale(ahead, CAMERA.lookAhead)), scale(up, CAMERA.lookUp))
-
-    // Banking rolls the camera with the road. It is the single cheapest thing
-    // that makes a banked corner feel banked rather than just look tilted.
-    const billboards: Billboard[] = []
-    const { frame: spriteFrame, mirror } = directionFrame(kart.facing, camYaw)
-    const name = kart.drift.phase === 'hop' || !kart.grounded ? 'hop' : FRAME_NAMES[spriteFrame]!
-    const texture = kartTextures.get(name)
-    if (texture) {
-      billboards.push({ pos: kart.pos, width: 30, height: 30, texture, mirror })
-    }
+    const eye = add(add(p.pos, scale(back, CAMERA.trail)), scale(up, CAMERA.height))
+    const look = add(add(p.pos, scale(ahead, CAMERA.lookAhead)), scale(up, CAMERA.lookUp))
 
     gl.viewport(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
     scene.render(
       { eye, target: look, up, fovY: fov },
       { width: FRAME_WIDTH, height: FRAME_HEIGHT },
       time / 1000,
-      billboards,
+      worldBillboards(time / 1000),
     )
+    drawHud(time / 1000)
+  }
 
-    // --- HUD overlay ---
+  function drawSelect(time: number): void {
     gl.disable(gl.DEPTH_TEST)
     quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
-    quads.solid({ x: MINIMAP.x - 3, y: MINIMAP.y - 3, width: MINIMAP.width + 6, height: MINIMAP.height + 6 }, [0.85, 0.88, 1])
-    quads.solid(MINIMAP, [0.04, 0.03, 0.12])
-    quads.texture(MINIMAP, mapTexture)
+    quads.solid({ x: 0, y: 0, width: FRAME_WIDTH, height: FRAME_HEIGHT }, [0.05, 0.04, 0.13])
 
-    const here = projection.toMap(kart.pos.x, kart.pos.z)
-    quads.solid(
-      { x: MINIMAP.x + here.u * MINIMAP.width - 3, y: MINIMAP.y + here.v * MINIMAP.height - 3, width: 6, height: 6 },
-      [1, 1, 1],
-    )
+    drawText(quads, font, 'SUPER KART', FRAME_WIDTH / 2, 26, { scale: 4, align: 'centre', tint: [1, 0.9, 0.4] })
+    drawText(quads, font, 'CHOOSE A COURSE', FRAME_WIDTH / 2, 74, { scale: 1.6, align: 'centre', tint: [0.75, 0.8, 1] })
 
-    const speedFrac = Math.min(1, (kart.speed + kart.boost) / 2.4)
-    quads.solid({ x: 12, y: FRAME_HEIGHT - 22, width: 140, height: 8 }, [0.1, 0.1, 0.22])
-    quads.solid({ x: 12, y: FRAME_HEIGHT - 22, width: 140 * speedFrac, height: 8 },
-      kart.boost > 0 ? [1, 0.86, 0.25] : [0.35, 0.95, 0.95])
+    TRACKS.forEach((t, i) => {
+      const y = 112 + i * 30
+      const active = i === selected
+      if (active) {
+        const pulse = 0.55 + 0.2 * Math.abs(Math.sin(time * 3))
+        quads.solid({ x: 24, y: y - 6, width: 236, height: 26 }, [pulse * 0.35, pulse * 0.3, pulse * 0.8])
+      }
+      drawText(quads, font, t.name, 34, y, { scale: 1.8, tint: active ? [1, 1, 1] : [0.6, 0.64, 0.8] })
+    })
 
-    if (kart.drift.phase === 'drift') {
-      const charge = Math.min(1, kart.drift.charge / 45)
-      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140, height: 8 }, [0.1, 0.1, 0.22])
-      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140 * charge, height: 8 },
-        charge >= 1 ? [1, 0.92, 0.35] : [0.95, 0.4, 0.95])
-    }
+    // Preview the highlighted course, drawn from its own geometry.
+    const preview = { x: 292, y: 108, width: 164, height: 164 }
+    quads.solid({ x: preview.x - 3, y: preview.y - 3, width: preview.width + 6, height: preview.height + 6 }, [0.8, 0.84, 1])
+    quads.solid(preview, [0.03, 0.03, 0.1])
+    quads.texture(preview, previewTextures[selected]!)
+    drawText(quads, font, `${TRACKS[selected]!.laps} LAPS`, preview.x + preview.width / 2, preview.y + preview.height + 10, {
+      scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1],
+    })
+
+    drawText(quads, font, 'UP/DOWN CHOOSE    Z START', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
+      scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
+    })
   }
+
+  function restart(): void {
+    startRace()
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (mode === 'select') {
+      if (e.code === 'ArrowUp') selected = (selected - 1 + TRACKS.length) % TRACKS.length
+      if (e.code === 'ArrowDown') selected = (selected + 1) % TRACKS.length
+      if (e.code === 'KeyZ' || e.code === 'Space' || e.code === 'Enter') {
+        loadTrack(selected)
+        mode = 'race'
+      }
+      return
+    }
+    if (e.code === 'KeyR') restart()
+    if (e.code === 'Escape') mode = 'select'
+  })
 
   function tick(now: number): void {
     const { ticks, remainder } = stepAccumulator(accumulator, now - last)
     accumulator = remainder
     last = now
-
     const input: InputSnapshot = devices.sample(navigator.getGamepads?.() ?? [])
-    for (let t = 0; t < ticks; t++) {
-      stepKart3(kart, input, track)
-      stepCamera()
+    if (mode === 'race') {
+      for (let t = 0; t < ticks; t++) {
+        advanceRace(world, input, track)
+        stepCamera()
+      }
     }
     render(now - startedAt)
     if (running) rafId = requestAnimationFrame(tick)
@@ -165,35 +397,48 @@ async function boot(): Promise<void> {
 
   Object.defineProperty(window, '__kart', {
     value: {
-      state: () => ({
-        pos: { ...kart.pos },
-        facing: kart.facing,
-        speed: kart.speed,
-        boost: kart.boost,
-        grounded: kart.grounded,
-        drift: { ...kart.drift },
-        respawn: { ...kart.respawn },
-        progress: kart.progress,
-        trackLength: track.length,
-      }),
+      state: () => {
+        const p = player()
+        return {
+          phase: world.phase, countdown: world.countdown, raceTick: world.raceTick,
+          lap: p.lap, place: p.place, coins: p.coins, item: p.item,
+          speed: p.speed, boost: p.boost, grounded: p.grounded,
+          drift: { ...p.drift }, respawn: { ...p.respawn },
+          pos: { ...p.pos }, totalDistance: p.totalDistance,
+          racers: world.racers.map((r) => ({ id: r.characterId, place: r.place, lap: r.lap, coins: r.coins, item: r.item, distance: Math.round(r.totalDistance) })),
+          projectiles: world.projectiles.length,
+          boxesActive: world.boxes.filter((b) => b.respawn === 0).length,
+          itemRules: { rollTicks: ITEM_RULES.rollTicks },
+        }
+      },
       press: (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code })),
       release: (code: string) => window.dispatchEvent(new KeyboardEvent('keyup', { code })),
-      reset: () => { kart = createKart3(track, 0, 0, PLAYER); camYaw = kart.facing },
-      // Halting the loop lets a screenshot capture a settled frame; a canvas
-      // redrawing every rAF starves the compositor and the capture times out.
+      restart,
+      chooseTrack: (i: number) => { selected = i; loadTrack(i); mode = 'race' },
+      trackName: () => definition.name,
+      tracks: () => TRACKS.map((t) => t.name),
       pause: () => { running = false; cancelAnimationFrame(rafId) },
-      resume: () => {
-        if (running) return
-        running = true
-        last = performance.now()
-        rafId = requestAnimationFrame(tick)
-      },
+      resume: () => { if (running) return; running = true; last = performance.now(); rafId = requestAnimationFrame(tick) },
       /**
-       * Draw a frame and read it straight back out of the framebuffer.
-       * Playwright's page screenshot times out against this canvas, and
-       * readPixels is both more reliable and gives exactly the rendered frame
-       * rather than whatever the compositor happened to have.
+       * Hands the player kart to the bot controller for n ticks. Used to drive
+       * the game for screenshots and to sanity-check the track end to end
+       * without hand-authoring an input stream that stays on the road.
        */
+      demo: (n: number, overrides: Partial<InputSnapshot> = {}) => {
+        const p = player()
+        const ai = createAi(world.rng, 0, 0.95)
+        for (let i = 0; i < n; i++) {
+          const input = { ...aiInput(p, ai, track, world.rng), ...overrides }
+          advanceRace(world, input, track)
+          stepCamera()
+        }
+        render(performance.now() - startedAt)
+      },
+      step: (n: number, input: Partial<InputSnapshot> = {}) => {
+        const snapshot = { steer: 0, accel: false, brake: false, hop: false, item: false, ...input } as InputSnapshot
+        for (let i = 0; i < n; i++) { advanceRace(world, snapshot, track); stepCamera() }
+        render(performance.now() - startedAt)
+      },
       snapshot: (scaleDown = 1, quality = 0.72): string => {
         render(performance.now() - startedAt)
         const pixels = new Uint8Array(FRAME_WIDTH * FRAME_HEIGHT * 4)
@@ -206,7 +451,6 @@ async function boot(): Promise<void> {
         const image = ctx.createImageData(FRAME_WIDTH, FRAME_HEIGHT)
         const rowBytes = FRAME_WIDTH * 4
         for (let y = 0; y < FRAME_HEIGHT; y++) {
-          // GL reads bottom-up; an image is top-down.
           const from = (FRAME_HEIGHT - 1 - y) * rowBytes
           image.data.set(pixels.subarray(from, from + rowBytes), y * rowBytes)
         }
@@ -215,23 +459,15 @@ async function boot(): Promise<void> {
         const small = document.createElement('canvas')
         small.width = Math.round(FRAME_WIDTH / scaleDown)
         small.height = Math.round(FRAME_HEIGHT / scaleDown)
-        const sctx = small.getContext('2d')
-        if (!sctx) throw new Error('snapshot: no 2D context')
-        sctx.drawImage(out, 0, 0, small.width, small.height)
+        small.getContext('2d')!.drawImage(out, 0, 0, small.width, small.height)
         return small.toDataURL('image/jpeg', quality)
-      },
-      /** Advance exactly n simulation ticks while paused, then draw once. */
-      step: (n: number, input: Partial<InputSnapshot> = {}) => {
-        const snapshot = { steer: 0, accel: false, brake: false, hop: false, item: false, ...input } as InputSnapshot
-        for (let i = 0; i < n; i++) { stepKart3(kart, snapshot, track); stepCamera() }
-        render(performance.now() - startedAt)
       },
     },
     configurable: true,
   })
 
   rafId = requestAnimationFrame(tick)
-  console.log(`super-kart: Rainbow Road, ${track.length.toFixed(0)} units round`)
+  console.log(`super-kart: ${TRACKS.length} courses, 8 racers`)
 }
 
 boot().catch((e: unknown) => fail(String(e instanceof Error ? (e.stack ?? e.message) : e)))

@@ -29,6 +29,9 @@ export const TUNING = {
 
   offRoadSpeedMul: 0.55,
   boostPanelImpulse: 0.35,
+
+  coinCap: 10,
+  coinSpeedPerCoin: 0.012,
 }
 
 export type Tuning = typeof TUNING

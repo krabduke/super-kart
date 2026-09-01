@@ -5,11 +5,13 @@ layout(location = 0) in vec2 aCorner;   // 0..1
 uniform vec4 uRect;       // x, y, w, h in frame pixels, y from the TOP
 uniform vec2 uViewport;   // viewport size in frame pixels
 uniform float uFlip;      // 1.0 mirrors horizontally
+uniform vec4 uUv;         // u0, v0, u1, v1 within the texture
 out vec2 vUv;
 void main() {
   vec2 p = uRect.xy + aCorner * uRect.zw;
   vec2 ndc = vec2(p.x / uViewport.x * 2.0 - 1.0, 1.0 - p.y / uViewport.y * 2.0);
-  vUv = vec2(uFlip > 0.5 ? 1.0 - aCorner.x : aCorner.x, aCorner.y);
+  float u = uFlip > 0.5 ? 1.0 - aCorner.x : aCorner.x;
+  vUv = vec2(mix(uUv.x, uUv.z, u), mix(uUv.y, uUv.w, aCorner.y));
   gl_Position = vec4(ndc, 0.0, 1.0);
 }`
 
@@ -54,7 +56,7 @@ export class QuadRenderer {
     gl.bindVertexArray(null)
     this.vao = vao
 
-    const names = ['uRect', 'uViewport', 'uFlip', 'uTex', 'uTint', 'uUseTexture']
+    const names = ['uRect', 'uViewport', 'uFlip', 'uTex', 'uTint', 'uUseTexture', 'uUv']
     this.u = Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(this.program, n)]))
   }
 
@@ -65,9 +67,16 @@ export class QuadRenderer {
     gl.uniform2f(this.u.uViewport!, viewport.width, viewport.height)
   }
 
-  texture(rect: Rect, tex: WebGLTexture, flip = false, tint: [number, number, number] = [1, 1, 1]): void {
+  texture(
+    rect: Rect,
+    tex: WebGLTexture,
+    flip = false,
+    tint: [number, number, number] = [1, 1, 1],
+    uv: [number, number, number, number] = [0, 0, 1, 1],
+  ): void {
     const gl = this.gl
     gl.uniform4f(this.u.uRect!, rect.x, rect.y, rect.width, rect.height)
+    gl.uniform4f(this.u.uUv!, uv[0], uv[1], uv[2], uv[3])
     gl.uniform1f(this.u.uFlip!, flip ? 1 : 0)
     gl.uniform1f(this.u.uUseTexture!, 1)
     gl.uniform4f(this.u.uTint!, tint[0], tint[1], tint[2], 1)
@@ -80,6 +89,7 @@ export class QuadRenderer {
   solid(rect: Rect, colour: [number, number, number]): void {
     const gl = this.gl
     gl.uniform4f(this.u.uRect!, rect.x, rect.y, rect.width, rect.height)
+    gl.uniform4f(this.u.uUv!, 0, 0, 1, 1)
     gl.uniform1f(this.u.uFlip!, 0)
     gl.uniform1f(this.u.uUseTexture!, 0)
     gl.uniform4f(this.u.uTint!, colour[0], colour[1], colour[2], 1)

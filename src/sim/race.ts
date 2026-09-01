@@ -1,0 +1,222 @@
+import type { TrackModel } from './track3d'
+import { createKart3, stepKart3, type Kart3 } from './kart3d'
+import { aiInput, createAi, rubberBand, type AiState } from './ai'
+import { seedRng, type RngState } from './rng'
+import { NEUTRAL_INPUT, type InputSnapshot } from './world'
+import { TUNING } from './tuning'
+import { buildPickups, stepItems, useItem, type ItemKind, type Pickup, type Projectile } from './items'
+
+export type RacePhase = 'countdown' | 'racing' | 'finished'
+
+export const COUNTDOWN_TICKS = 210
+/** Holding the throttle inside this window before GO earns a rocket start. */
+export const ROCKET_WINDOW: [number, number] = [26, 2]
+export const ROCKET_BOOST = 0.55
+
+export type Racer = Kart3 & {
+  index: number
+  isPlayer: boolean
+  /** signed distance travelled along the track: laps * length + s */
+  totalDistance: number
+  previousS: number
+  lap: number
+  place: number
+  finished: boolean
+  finishTick: number | null
+  coins: number
+  item: ItemKind | null
+  /** ticks left on the item-box slot machine before the item lands */
+  itemRollTicks: number
+  /** ticks of lost control after a hit */
+  spinOut: number
+  invincible: number
+  shrunk: number
+  /** multiplier applied to top speed: rubber banding, coins, star, lightning */
+  speedMul: number
+  heldAccelAt: number
+  ai: AiState | null
+}
+
+export type World = {
+  tick: number
+  /** ticks since GO; negative during the countdown */
+  raceTick: number
+  rng: RngState
+  phase: RacePhase
+  countdown: number
+  totalLaps: number
+  racers: Racer[]
+  boxes: Pickup[]
+  coins: Pickup[]
+  projectiles: Projectile[]
+}
+
+export const GRID_ROWS = 4
+
+/** Starting grid: two abreast, trailing back from the line. */
+export function gridPosition(index: number, track: TrackModel): { s: number; lateral: number } {
+  const row = Math.floor(index / 2)
+  const column = index % 2
+  // Rows must be spaced wider than the camera trails behind the player, or the
+  // chase camera starts inside the car behind and you see nothing but its rear.
+  return {
+    s: track.spline.wrap(-(70 + row * 62)),
+    lateral: column === 0 ? -26 : 26,
+  }
+}
+
+export function createRace(
+  track: TrackModel,
+  seed: number,
+  characterIds: string[],
+  totalLaps = 3,
+  difficulty = 0.85,
+): World {
+  const rng = seedRng(seed)
+  const racers: Racer[] = characterIds.map((characterId, index) => {
+    const { s, lateral } = gridPosition(index, track)
+    const kart = createKart3(track, s, lateral, characterId)
+    return {
+      ...kart,
+      index,
+      isPlayer: index === 0,
+      totalDistance: 0,
+      previousS: kart.sHint,
+      lap: 1,
+      place: index + 1,
+      finished: false,
+      finishTick: null,
+      coins: 0,
+      item: null,
+      itemRollTicks: 0,
+      spinOut: 0,
+      invincible: 0,
+      shrunk: 0,
+      speedMul: 1,
+      heldAccelAt: -1,
+      ai: index === 0 ? null : createAi(rng, index, difficulty - (index % 3) * 0.08),
+    }
+  })
+
+  const { boxes, coins } = buildPickups(track)
+  return {
+    tick: 0,
+    raceTick: -COUNTDOWN_TICKS,
+    rng,
+    phase: 'countdown',
+    countdown: COUNTDOWN_TICKS,
+    totalLaps,
+    racers,
+    boxes,
+    coins,
+    projectiles: [],
+  }
+}
+
+/** Coins raise top speed. Ten of them is worth about 12%. */
+export function coinSpeedBonus(coins: number): number {
+  return 1 + Math.min(coins, TUNING.coinCap) * TUNING.coinSpeedPerCoin
+}
+
+/**
+ * Distance travelled this tick, resolved across the start/finish wrap.
+ *
+ * Comparing raw arc lengths breaks exactly once per lap, and driving backwards
+ * must subtract rather than count as a lap, so the delta is taken the short way
+ * round and signed.
+ */
+export function advanceDistance(previousS: number, currentS: number, trackLength: number): number {
+  let delta = currentS - previousS
+  if (delta > trackLength / 2) delta -= trackLength
+  if (delta < -trackLength / 2) delta += trackLength
+  return delta
+}
+
+export function updatePlaces(racers: Racer[]): void {
+  const order = [...racers].sort((a, b) => {
+    if (a.finished && b.finished) return (a.finishTick ?? 0) - (b.finishTick ?? 0)
+    if (a.finished) return -1
+    if (b.finished) return 1
+    return b.totalDistance - a.totalDistance
+  })
+  order.forEach((racer, i) => {
+    racer.place = i + 1
+  })
+}
+
+export function advanceRace(
+  world: World,
+  playerInput: InputSnapshot,
+  track: TrackModel,
+): void {
+  world.tick++
+
+  if (world.phase === 'countdown') {
+    world.countdown--
+    world.raceTick++
+    // Remember when the player last squeezed the throttle, for the rocket start.
+    if (playerInput.accel) {
+      const racer = world.racers.find((r) => r.isPlayer)
+      if (racer) racer.heldAccelAt = world.countdown
+    }
+    if (world.countdown <= 0) {
+      world.phase = 'racing'
+      for (const racer of world.racers) {
+        if (!racer.isPlayer) continue
+        const held = racer.heldAccelAt
+        if (held >= ROCKET_WINDOW[1] && held <= ROCKET_WINDOW[0]) racer.boost = ROCKET_BOOST
+      }
+    }
+    return
+  }
+
+  world.raceTick++
+  const leader = Math.max(...world.racers.map((r) => r.totalDistance))
+
+  for (const racer of world.racers) {
+    if (racer.finished) {
+      // Finished karts keep driving so the pack does not freeze mid-track.
+      if (racer.ai) stepKart3(racer, aiInput(racer, racer.ai, track, world.rng), track, racer.speedMul)
+      continue
+    }
+
+    let input: InputSnapshot
+    if (racer.spinOut > 0) {
+      racer.spinOut--
+      racer.facing = (racer.facing + 92) % 4096
+      input = { ...NEUTRAL_INPUT }
+    } else if (racer.ai) {
+      input = aiInput(racer, racer.ai, track, world.rng)
+    } else {
+      input = playerInput
+    }
+
+    const band = racer.ai ? rubberBand(leader - racer.totalDistance, true) : 1
+    const shrink = racer.shrunk > 0 ? 0.72 : 1
+    const star = racer.invincible > 0 ? 1.12 : 1
+    racer.speedMul = band * shrink * star * coinSpeedBonus(racer.coins)
+
+    // Bots fire the moment they hold something; the player fires on the button.
+    if (input.item && racer.item) useItem(world, racer, track)
+
+    stepKart3(racer, input, track, racer.speedMul)
+
+    if (racer.invincible > 0) racer.invincible--
+    if (racer.shrunk > 0) racer.shrunk--
+
+    const delta = advanceDistance(racer.previousS, racer.sHint, track.length)
+    racer.previousS = racer.sHint
+    racer.totalDistance += delta
+    racer.lap = Math.max(1, Math.floor(racer.totalDistance / track.length) + 1)
+
+    if (racer.totalDistance >= world.totalLaps * track.length) {
+      racer.finished = true
+      racer.finishTick = world.raceTick
+      racer.lap = world.totalLaps
+    }
+  }
+
+  updatePlaces(world.racers)
+  stepItems(world, track)
+  if (world.racers.every((r) => r.finished)) world.phase = 'finished'
+}

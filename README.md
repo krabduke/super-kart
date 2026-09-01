@@ -1,8 +1,8 @@
 # super-kart
 
-A 3D kart racer with the visual language of Mario Kart DS — a luminous tiled
-rainbow road with gold star fences, real hills and banked corners, sprite
-racers — running on a locked 60Hz deterministic simulation.
+A 3D kart racer with the visual language of Mario Kart DS: four courses with
+real hills and banked corners, eight racers, items, coins, drifting and
+mini-turbos — running on a locked 60Hz deterministic simulation.
 
 Original art throughout. No Nintendo assets, at any stage.
 
@@ -12,7 +12,7 @@ Original art throughout. No Nintendo assets, at any stage.
 npm install
 npm run art      # generates every sprite and track bitmap into public/assets
 npm run dev      # http://localhost:4500
-npm test         # 93 tests
+npm test         # 177 tests
 npm run build    # typecheck + production bundle
 ```
 
@@ -28,7 +28,9 @@ art at all: its surface is computed in a fragment shader.
 | `Z` | accelerate |
 | `X` | brake |
 | `Shift` | hop, then hold to drift |
-| `Space` | item (not yet implemented) |
+| `Space` | use item |
+| `R` | restart the race |
+| `Esc` | back to course select |
 
 Gamepads work too; the last device touched owns Player 1.
 
@@ -76,12 +78,19 @@ A few consequences worth knowing before you edit anything:
 
 ## Where it is up to
 
-Rainbow Road renders in 3D with real hills and banked corners. You can drive it,
-hop into a drift, earn a mini-turbo, launch off a crest, and fall off the edge to
-be replaced on the racing line. A lap is about 31 seconds.
+Playable end to end: pick a course, a three-two-one countdown with a rocket
+start, three laps against seven bots, items and coins, live positions, and a
+finish screen.
 
-Not built yet: items, coins, AI opponents, lap and position logic, characters as
-stats, audio, split-screen, Battle, and further tracks.
+**Courses:** Rainbow Road, Sunset Coast, Frost Peaks, Neon Grid — each with its
+own geometry and its own look, all driven by the same shaders through a theme.
+
+**Items:** boost, green shell, homing shell, banana, star, lightning, ghost,
+feather. Odds depend on your position, so the back of the field gets the
+weapons — that asymmetry is the catch-up mechanic.
+
+Not built yet: character stats, Grand Prix cups and points, audio, split-screen,
+Battle mode.
 
 ## Debugging
 

@@ -3,6 +3,7 @@ import { multiply, perspective, lookAt, type Mat4 } from './mat4'
 import { buildTrackMesh, FLOATS_PER_VERTEX } from './track-mesh'
 import { SKY_VERT, SKY_FRAG, TRACK_VERT, TRACK_FRAG, SPRITE_VERT, SPRITE_FRAG } from './shaders'
 import type { TrackModel } from '../sim/track3d'
+import type { TrackTheme } from '../content/tracks'
 import { add, cross, normalise, scale, sub, type Vec3 } from '../sim/vec'
 
 export type Camera = {
@@ -18,11 +19,8 @@ export type Billboard = {
   height: number
   texture: WebGLTexture
   mirror: boolean
+  tint?: [number, number, number]
 }
-
-const FOG_START = 900
-const FOG_END = 2600
-const FOG_COLOUR: [number, number, number] = [0.03, 0.02, 0.1]
 
 export class SceneRenderer {
   private readonly skyProgram: WebGLProgram
@@ -38,16 +36,21 @@ export class SceneRenderer {
   constructor(
     private readonly gl: WebGL2RenderingContext,
     private readonly track: TrackModel,
+    private readonly theme: TrackTheme,
   ) {
     this.skyProgram = compileProgram(gl, SKY_VERT, SKY_FRAG)
     this.trackProgram = compileProgram(gl, TRACK_VERT, TRACK_FRAG)
     this.spriteProgram = compileProgram(gl, SPRITE_VERT, SPRITE_FRAG)
 
-    this.u.sky = this.locations(this.skyProgram, ['uForward', 'uRight', 'uUp', 'uTanHalf', 'uTime'])
+    this.u.sky = this.locations(this.skyProgram, [
+      'uForward', 'uRight', 'uUp', 'uTanHalf', 'uTime',
+      'uSkyTop', 'uSkyHorizon', 'uNebula', 'uStarDensity',
+    ])
     this.u.track = this.locations(this.trackProgram, [
       'uViewProj', 'uEye', 'uTime', 'uFogStart', 'uFogEnd', 'uFogColor', 'uStartLineS', 'uTrackLength',
+      'uRoadHue', 'uRoadSat', 'uRoadVal', 'uRoadStyle', 'uTileSize', 'uEdgeColour', 'uRailColour', 'uRailStyle',
     ])
-    this.u.sprite = this.locations(this.spriteProgram, ['uViewProj', 'uTex'])
+    this.u.sprite = this.locations(this.spriteProgram, ['uViewProj', 'uTex', 'uTint'])
 
     // --- sky: one oversized triangle ---
     this.skyVao = this.makeVao(() => {
@@ -116,7 +119,8 @@ export class SceneRenderer {
     const up = cross(right, forward)
     const tanY = Math.tan(camera.fovY / 2)
 
-    gl.clearColor(FOG_COLOUR[0], FOG_COLOUR[1], FOG_COLOUR[2], 1)
+    const theme = this.theme
+    gl.clearColor(theme.fog[0], theme.fog[1], theme.fog[2], 1)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 
     // --- sky, behind everything ---
@@ -128,6 +132,10 @@ export class SceneRenderer {
     gl.uniform3f(this.u.sky!.uUp!, up.x, up.y, up.z)
     gl.uniform2f(this.u.sky!.uTanHalf!, tanY * aspect, tanY)
     gl.uniform1f(this.u.sky!.uTime!, time)
+    gl.uniform3f(this.u.sky!.uSkyTop!, theme.skyTop[0], theme.skyTop[1], theme.skyTop[2])
+    gl.uniform3f(this.u.sky!.uSkyHorizon!, theme.skyHorizon[0], theme.skyHorizon[1], theme.skyHorizon[2])
+    gl.uniform3f(this.u.sky!.uNebula!, theme.nebula[0], theme.nebula[1], theme.nebula[2])
+    gl.uniform1f(this.u.sky!.uStarDensity!, theme.starDensity)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
     // --- track ---
@@ -139,9 +147,17 @@ export class SceneRenderer {
     gl.uniformMatrix4fv(this.u.track!.uViewProj!, false, viewProj)
     gl.uniform3f(this.u.track!.uEye!, camera.eye.x, camera.eye.y, camera.eye.z)
     gl.uniform1f(this.u.track!.uTime!, time)
-    gl.uniform1f(this.u.track!.uFogStart!, FOG_START)
-    gl.uniform1f(this.u.track!.uFogEnd!, FOG_END)
-    gl.uniform3f(this.u.track!.uFogColor!, FOG_COLOUR[0], FOG_COLOUR[1], FOG_COLOUR[2])
+    gl.uniform1f(this.u.track!.uFogStart!, theme.fogStart)
+    gl.uniform1f(this.u.track!.uFogEnd!, theme.fogEnd)
+    gl.uniform3f(this.u.track!.uFogColor!, theme.fog[0], theme.fog[1], theme.fog[2])
+    gl.uniform2f(this.u.track!.uRoadHue!, theme.roadHue[0], theme.roadHue[1])
+    gl.uniform1f(this.u.track!.uRoadSat!, theme.roadSaturation)
+    gl.uniform1f(this.u.track!.uRoadVal!, theme.roadValue)
+    gl.uniform1f(this.u.track!.uRoadStyle!, theme.roadStyle)
+    gl.uniform1f(this.u.track!.uTileSize!, theme.tileSize)
+    gl.uniform3f(this.u.track!.uEdgeColour!, theme.edgeColour[0], theme.edgeColour[1], theme.edgeColour[2])
+    gl.uniform3f(this.u.track!.uRailColour!, theme.railColour[0], theme.railColour[1], theme.railColour[2])
+    gl.uniform1f(this.u.track!.uRailStyle!, theme.railStyle)
     gl.uniform1f(this.u.track!.uStartLineS!, 0)
     gl.uniform1f(this.u.track!.uTrackLength!, this.track.length)
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0)
@@ -177,6 +193,8 @@ export class SceneRenderer {
         bl.x, bl.y, bl.z, u0, 1,  br.x, br.y, br.z, u1, 1,  tl.x, tl.y, tl.z, u0, 0,
         tl.x, tl.y, tl.z, u0, 0,  br.x, br.y, br.z, u1, 1,  tr.x, tr.y, tr.z, u1, 0,
       ]))
+      const tint = b.tint ?? [1, 1, 1]
+      gl.uniform3f(this.u.sprite!.uTint!, tint[0], tint[1], tint[2])
       gl.bindTexture(gl.TEXTURE_2D, b.texture)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
     }

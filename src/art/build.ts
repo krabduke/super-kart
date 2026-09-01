@@ -2,6 +2,8 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { buildKartFrames, FRAME_NAMES } from './kart'
 import { CHARACTERS } from './characters'
 import { writePng } from './png'
+import { buildFontAtlas, CELL_W, CELL_H, COLUMNS, CHARSET } from './font'
+import { buildItemIcon, buildItemBox, buildCoin, buildSpark, buildFlame, ITEM_SPRITES } from './items'
 
 const OUT = 'public/assets'
 
@@ -17,6 +19,21 @@ for (const spec of CHARACTERS) {
   })
 }
 
+writePng(`${OUT}/font.png`, buildFontAtlas())
+
+for (const kind of ITEM_SPRITES) {
+  const bitmap = buildItemIcon(kind)
+  writePng(`${OUT}/items/${kind}.png`, bitmap)
+  frames[`item_${kind}`] = { file: `items/${kind}.png`, w: bitmap.width, h: bitmap.height }
+}
+for (const [name, bitmap] of [['itembox', buildItemBox()], ['coin', buildCoin()], ['spark', buildSpark()], ['flame', buildFlame()]] as const) {
+  writePng(`${OUT}/items/${name}.png`, bitmap)
+  frames[`pickup_${name}`] = { file: `items/${name}.png`, w: bitmap.width, h: bitmap.height }
+}
+
 mkdirSync(OUT, { recursive: true })
-writeFileSync(`${OUT}/atlas.json`, JSON.stringify({ frames }, null, 2))
-console.log(`art: wrote ${Object.keys(frames).length} kart frames`)
+writeFileSync(
+  `${OUT}/atlas.json`,
+  JSON.stringify({ frames, font: { file: 'font.png', cellW: CELL_W, cellH: CELL_H, columns: COLUMNS, charset: CHARSET } }, null, 2),
+)
+console.log(`art: wrote ${Object.keys(frames).length} kart frames + a ${CHARSET.length}-glyph font`)

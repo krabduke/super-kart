@@ -35,16 +35,20 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec2 uTanHalf;
 uniform float uTime;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+uniform vec3 uNebula;
+uniform float uStarDensity;
 out vec4 outColor;
 
 void main() {
   vec3 dir = normalize(uForward + uRight * vNdc.x * uTanHalf.x + uUp * vNdc.y * uTanHalf.y);
 
-  // Deep space, with a faint rainbow nebula so the sky is not a flat void.
-  float band = dir.y * 0.5 + 0.5;
-  vec3 sky = mix(vec3(0.016, 0.012, 0.075), vec3(0.045, 0.02, 0.13), band);
+  // Horizon glow below, deep colour above, with a band of atmosphere between.
+  float band = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 sky = mix(uSkyHorizon, uSkyTop, pow(band, 0.65));
   float neb = pow(max(0.0, 1.0 - abs(dir.y) * 2.2), 3.0);
-  sky += hsv2rgb(vec3(fract(atan(dir.z, dir.x) * 0.159 + 0.6), 0.75, 0.10)) * neb;
+  sky += uNebula * neb * 0.35;
 
   // Stars: two octaves of hashed cells, round rather than blocky.
   float stars = 0.0;
@@ -54,7 +58,7 @@ void main() {
     vec3 cell = floor(p);
     vec3 frac = fract(p);
     float h = hash31(cell);
-    if (h > 0.972) {
+    if (h > uStarDensity) {
       float tw = 0.65 + 0.35 * sin(uTime * 2.2 + h * 40.0);
       stars += smoothstep(0.34, 0.0, length(frac - 0.5)) * tw * (o == 0 ? 1.0 : 0.6);
     }
@@ -102,21 +106,36 @@ uniform float uFogEnd;
 uniform vec3  uFogColor;
 uniform float uStartLineS;
 uniform float uTrackLength;
+uniform vec2  uRoadHue;
+uniform float uRoadSat;
+uniform float uRoadVal;
+uniform float uRoadStyle;   // 0 = rainbow sweep, 1 = surfaced road with markings
+uniform float uTileSize;
+uniform vec3  uEdgeColour;
+uniform vec3  uRailColour;
+uniform float uRailStyle;   // 0 = star fence, 1 = solid barrier
 
 out vec4 outColor;
 
 vec3 roadColour() {
   float t = vAcross * 0.5 + 0.5;              // 0 at the left edge, 1 at the right
 
-  // The rainbow runs ALONG the road, not across it. Bands across the direction
-  // of travel read as a colour wheel; bands along it read as Rainbow Road.
-  float hue = 0.88 - t * 0.74;
-  float sat = 0.66 + 0.32 * abs(vAcross);      // a little washed down the middle, not bleached
-  vec3 base = hsv2rgb(vec3(hue, sat, 1.0));
+  // Colour runs ALONG the road, not across it. Bands across the direction of
+  // travel read as a colour wheel; bands along it read as a road surface.
+  float hue = mix(uRoadHue.x, uRoadHue.y, t);
+  float sat = uRoadSat + (1.0 - uRoadSat) * 0.48 * abs(vAcross) * (1.0 - uRoadStyle);
+  vec3 base = hsv2rgb(vec3(hue, sat, uRoadVal));
+
+  if (uRoadStyle > 0.5) {
+    // A surfaced road: near-flat colour, a dashed centre line and solid edges.
+    float centre = smoothstep(0.10, 0.03, abs(vAcross)) * step(0.5, fract(vAlong / 26.0));
+    float lanes = smoothstep(0.70, 0.66, abs(vAcross)) * smoothstep(0.62, 0.66, abs(vAcross));
+    base = mix(base, uEdgeColour, max(centre, lanes) * 0.85);
+  }
 
   // Tile grid. This is the only motion cue on a surface whose colours do not
   // move, so it is what makes speed legible.
-  float cell = 17.0;
+  float cell = uTileSize;
   float a = mod(vAlong, cell);
   float b = mod(t * 150.0, cell);
   float checker = mod(floor(vAlong / cell) + floor((t * 150.0) / cell), 2.0);
@@ -127,7 +146,7 @@ vec3 roadColour() {
 
   // Bright lip along each edge, which is what sells the road as luminous.
   float edge = smoothstep(0.80, 0.99, abs(vAcross));
-  base = mix(base, vec3(1.0, 0.98, 0.9), edge * 0.85);
+  base = mix(base, uEdgeColour, edge * 0.85);
 
   // Start/finish chequer.
   float ds = abs(mod(vAlong - uStartLineS + uTrackLength * 1.5, uTrackLength) - uTrackLength * 0.5);
@@ -141,8 +160,15 @@ vec3 roadColour() {
 vec3 railColour(out float keep) {
   float up = clamp(vKind - 1.0, 0.0, 1.0);
 
-  // Solid bars top and bottom, star links between: the fence from Rainbow Road.
-  if (up > 0.90 || up < 0.10) { keep = 1.0; return vec3(1.0, 0.92, 0.45); }
+  // Solid bars top and bottom on every track; what fills the gap is the theme.
+  if (up > 0.90 || up < 0.10) { keep = 1.0; return uRailColour; }
+
+  if (uRailStyle > 0.5) {
+    // A solid barrier with a repeating post, banded darker toward the base.
+    float post = step(0.72, fract(vAlong / 22.0));
+    keep = (up < 0.55 || post > 0.5) ? 1.0 : 0.0;
+    return uRailColour * mix(0.55, 1.15, up) * (post > 0.5 ? 1.2 : 1.0);
+  }
 
   float cellLen = 21.0;
   vec2 p = vec2(mod(vAlong, cellLen) / cellLen - 0.5, up - 0.5);
@@ -150,7 +176,7 @@ vec3 railColour(out float keep) {
 
   keep = d < 0.0 ? 1.0 : 0.0;
   float glow = smoothstep(0.0, -0.5, d);
-  return mix(vec3(0.95, 0.72, 0.10), vec3(1.0, 0.98, 0.7), glow);
+  return mix(uRailColour * 0.85, vec3(1.0, 0.98, 0.7), glow);
 }
 
 void main() {
@@ -181,9 +207,10 @@ export const SPRITE_FRAG = `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform sampler2D uTex;
+uniform vec3 uTint;
 out vec4 outColor;
 void main() {
   vec4 c = texture(uTex, vUv);
   if (c.a < 0.5) discard;      // sprite alpha stays binary
-  outColor = vec4(c.rgb, 1.0);
+  outColor = vec4(c.rgb * uTint, 1.0);
 }`

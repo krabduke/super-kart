@@ -1,7 +1,7 @@
 import { stepDrift, type DriftSubject } from './drift'
 import type { TrackModel } from './track3d'
 import { TUNING } from './tuning'
-import { cos, sin, wrapAngle } from './trig'
+import { angleFromVector, cos, sin, wrapAngle } from './trig'
 import { add, dot, normalise, scale, sub, v3, type Vec3 } from './vec'
 import type { DriftState, InputSnapshot, RespawnState } from './world'
 
@@ -61,15 +61,20 @@ export function createKart3(track: TrackModel, s: number, lateral: number, chara
 
 /** Yaw about Y, in trig units, from a world direction. */
 export function headingFromVector(dir: Vec3): number {
-  return wrapAngle(Math.round((Math.atan2(dir.z, dir.x) / (Math.PI * 2)) * 4096))
+  return angleFromVector(dir.x, dir.z)
 }
 
-function steerRateAt(speed: number): number {
+export function steerRateAt(speed: number): number {
   const t = Math.min(1, Math.max(0, speed / TUNING.maxSpeed))
   return TUNING.steerRateLow + (TUNING.steerRateHigh - TUNING.steerRateLow) * t
 }
 
-export function stepKart3(kart: Kart3, input: InputSnapshot, track: TrackModel): void {
+export function stepKart3(
+  kart: Kart3,
+  input: InputSnapshot,
+  track: TrackModel,
+  speedMul = 1,
+): void {
   if (kart.respawn.active) {
     stepRespawn3(kart, track)
     return
@@ -85,7 +90,7 @@ export function stepKart3(kart: Kart3, input: InputSnapshot, track: TrackModel):
   }
 
   // --- longitudinal ---
-  const maxSpeed = TUNING.maxSpeed
+  const maxSpeed = TUNING.maxSpeed * speedMul
   if (input.brake) {
     kart.speed = Math.max(0, kart.speed + TUNING.brakeAccel)
   } else if (input.accel) {
