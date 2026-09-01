@@ -15,6 +15,8 @@ import { drawText, ordinal, formatTime, type FontAtlas } from '../render/text'
 import { fitScreen, FRAME_WIDTH, FRAME_HEIGHT, MINIMAP } from '../render/screen'
 import { InputDevices } from '../input/devices'
 import { stepAccumulator } from './loop'
+import { ChipSynth } from '../audio/chip'
+import { GameAudio } from '../audio/game-audio'
 import { CHARACTERS } from '../content/characters'
 import { createGrandPrix, currentCourse, recordResults, pointsFor, type GrandPrix } from '../sim/grandprix'
 
@@ -130,6 +132,7 @@ async function boot(): Promise<void> {
 
   function useTrack(def: TrackDefinition): void {
     definition = def
+    audio?.setTrack(def.id)
     track = new TrackModel(def.controlPoints)
     scene = new SceneRenderer(gl, track, def.theme)
     minimap = buildMinimap(track)
@@ -143,6 +146,24 @@ async function boot(): Promise<void> {
 
   const devices = new InputDevices()
   devices.attach(window)
+
+  // Audio cannot start until the page has had a gesture, so it is built on the
+  // first key rather than at boot — constructing it eagerly gives a suspended
+  // context that silently never plays.
+  let audio: GameAudio | null = null
+  let soundOn = true
+  function ensureAudio(): void {
+    if (audio || !soundOn) return
+    try {
+      audio = new GameAudio(new ChipSynth())
+      audio.setTrack(definition.id)
+      void audio.synth.resume()
+    } catch {
+      // No audio context available (some embedded browsers). The game is still
+      // entirely playable; failing loudly here would help nobody.
+      soundOn = false
+    }
+  }
 
   let accumulator = 0
   let last = performance.now()
@@ -320,6 +341,7 @@ async function boot(): Promise<void> {
 
   function render(time: number): void {
     if (mode !== 'race') {
+      audio?.stopAll()
       gl.viewport(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
       gl.clearColor(0.05, 0.04, 0.13, 1)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -501,7 +523,7 @@ async function boot(): Promise<void> {
       { scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1] },
     )
 
-    drawText(quads, font, 'UP/DOWN CHOOSE    Z START', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
+    drawText(quads, font, 'UP/DOWN CHOOSE   Z START   M MUTE', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
       scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
     })
   }
@@ -513,6 +535,12 @@ async function boot(): Promise<void> {
   const confirmKey = (code: string) => code === 'KeyZ' || code === 'Space' || code === 'Enter'
 
   window.addEventListener('keydown', (e) => {
+    ensureAudio()
+    if (e.code === 'KeyM') {
+      const synth = audio?.synth
+      if (synth) synth.setMuted(!synth.isMuted())
+      return
+    }
     if (mode === 'character') {
       if (e.code === 'ArrowLeft') chosenCharacter = (chosenCharacter + CHARACTERS.length - 1) % CHARACTERS.length
       if (e.code === 'ArrowRight') chosenCharacter = (chosenCharacter + 1) % CHARACTERS.length
@@ -577,6 +605,8 @@ async function boot(): Promise<void> {
         advanceRace(world, input, track)
         stepCamera()
       }
+      audio?.update(world, player(), true)
+
       // Let the finish flash on screen before cutting to the results.
       if (player().finished) {
         finishedAt += ticks

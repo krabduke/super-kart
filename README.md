@@ -12,7 +12,7 @@ Original art throughout. No Nintendo assets, at any stage.
 npm install
 npm run art      # generates every sprite and track bitmap into public/assets
 npm run dev      # http://localhost:4500
-npm test         # 177 tests
+npm test         # 200 tests
 npm run build    # typecheck + production bundle
 ```
 
@@ -31,6 +31,7 @@ art at all: its surface is computed in a fragment shader.
 | `Space` | use item |
 | `R` | restart the race |
 | `Esc` | back to course select |
+| `M` | mute |
 
 Gamepads work too; the last device touched owns Player 1.
 
@@ -89,8 +90,19 @@ own geometry and its own look, all driven by the same shaders through a theme.
 feather. Odds depend on your position, so the back of the field gets the
 weapons — that asymmetry is the catch-up mechanic.
 
-Not built yet: character stats, Grand Prix cups and points, audio, split-screen,
-Battle mode.
+**Characters:** eight racers across three weight classes, whose stats trade off
+against each other — a light kart wins the start and the hairpins, a heavy one
+wins the straights and every collision.
+
+**Grand Prix:** all four courses, 9/6/3/1 points, standings between rounds, ties
+broken on the most recent race.
+
+**Audio:** a chip synth — two pulse voices, a triangle and noise. No sample
+files: music is note data and effects are envelopes. Engine pitch tracks speed,
+and the drift hiss rises with the charge so you can hear a mini-turbo land
+without looking at the bar.
+
+Not built yet: split-screen, Battle mode, ghost replays as a mode.
 
 ## Debugging
 
