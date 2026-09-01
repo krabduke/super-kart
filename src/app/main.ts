@@ -15,7 +15,8 @@ import { drawText, ordinal, formatTime, type FontAtlas } from '../render/text'
 import { fitScreen, FRAME_WIDTH, FRAME_HEIGHT, MINIMAP } from '../render/screen'
 import { InputDevices } from '../input/devices'
 import { stepAccumulator } from './loop'
-import { CHARACTERS } from '../art/characters'
+import { CHARACTERS } from '../content/characters'
+import { createGrandPrix, currentCourse, recordResults, pointsFor, type GrandPrix } from '../sim/grandprix'
 
 const FRAME_NAMES = ['d0','d1','d2','d3','d4','d5','d6','d7','d8','hop','spin0','spin1','squash']
 
@@ -101,26 +102,39 @@ async function boot(): Promise<void> {
   let minimap = buildMinimap(track)
   let mapTexture = createTexture(gl, minimap.canvas)
   let world: World = createRace(track, 1, ids, definition.laps)
+  let finishedAt = 0
   let camYaw = world.racers[0]!.facing
   let fov = CAMERA.fovY
 
-  type Mode = 'select' | 'race'
-  let mode: Mode = 'select'
+  type Mode = 'character' | 'course' | 'race' | 'results' | 'standings'
+  let mode: Mode = 'character'
   let selected = 0
+  let chosenCharacter = 4
+  let grandPrix: GrandPrix | null = null
+
+  /** The player's pick races first; the rest of the roster fills the grid. */
+  function raceRoster(): string[] {
+    const mine = CHARACTERS[chosenCharacter]!.id
+    return [mine, ...CHARACTERS.filter((c) => c.id !== mine).map((c) => c.id)]
+  }
 
   function loadTrack(index: number): void {
-    definition = TRACKS[((index % TRACKS.length) + TRACKS.length) % TRACKS.length]!
-    track = new TrackModel(definition.controlPoints)
-    scene = new SceneRenderer(gl, track, definition.theme)
-    minimap = buildMinimap(track)
-    mapTexture = createTexture(gl, minimap.canvas)
-    startRace()
+    useTrack(TRACKS[((index % TRACKS.length) + TRACKS.length) % TRACKS.length]!)
   }
 
   function startRace(): void {
-    world = createRace(track, Date.now() & 0xffff, ids, definition.laps)
+    world = createRace(track, Date.now() & 0xffff, raceRoster(), definition.laps)
     camYaw = world.racers[0]!.facing
     fov = CAMERA.fovY
+  }
+
+  function useTrack(def: TrackDefinition): void {
+    definition = def
+    track = new TrackModel(def.controlPoints)
+    scene = new SceneRenderer(gl, track, def.theme)
+    minimap = buildMinimap(track)
+    mapTexture = createTexture(gl, minimap.canvas)
+    startRace()
   }
 
   const previewTextures = TRACKS.map((t) =>
@@ -305,11 +319,14 @@ async function boot(): Promise<void> {
   }
 
   function render(time: number): void {
-    if (mode === 'select') {
+    if (mode !== 'race') {
       gl.viewport(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
       gl.clearColor(0.05, 0.04, 0.13, 1)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-      drawSelect(time / 1000)
+      if (mode === 'character') drawCharacterSelect(time / 1000)
+      else if (mode === 'course') drawSelect(time / 1000)
+      else if (mode === 'results') drawResults()
+      else drawStandings()
       return
     }
     const p = player()
@@ -330,6 +347,125 @@ async function boot(): Promise<void> {
     drawHud(time / 1000)
   }
 
+  function panel(x: number, y: number, w: number, h: number): void {
+    quads.solid({ x: x - 3, y: y - 3, width: w + 6, height: h + 6 }, [0.8, 0.84, 1])
+    quads.solid({ x, y, width: w, height: h }, [0.05, 0.05, 0.14])
+  }
+
+  function statBar(x: number, y: number, value: number, tint: [number, number, number]): void {
+    const width = 62
+    quads.solid({ x, y, width, height: 5 }, [0.16, 0.16, 0.28])
+    quads.solid({ x, y, width: width * Math.max(0, Math.min(1, value)), height: 5 }, tint)
+  }
+
+  function drawCharacterSelect(time: number): void {
+    gl.disable(gl.DEPTH_TEST)
+    quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
+    quads.solid({ x: 0, y: 0, width: FRAME_WIDTH, height: FRAME_HEIGHT }, [0.05, 0.04, 0.13])
+    drawText(quads, font, 'CHOOSE YOUR RACER', FRAME_WIDTH / 2, 20, { scale: 2.2, align: 'centre', tint: [1, 0.9, 0.4] })
+
+    CHARACTERS.forEach((c, i) => {
+      const col = i % 4
+      const row = Math.floor(i / 4)
+      const x = 26 + col * 110
+      const y = 62 + row * 96
+      const active = i === chosenCharacter
+      if (active) {
+        const pulse = 0.5 + 0.25 * Math.abs(Math.sin(time * 3))
+        quads.solid({ x: x - 6, y: y - 6, width: 96, height: 88 }, [pulse * 0.4, pulse * 0.35, pulse * 0.9])
+      }
+      quads.solid({ x: x - 2, y: y - 2, width: 88, height: 80 }, [0.08, 0.08, 0.18])
+      const tex = textures.get(`${c.id}_d8`)
+      if (tex) quads.texture({ x: x + 10, y, width: 64, height: 64 }, tex)
+      drawText(quads, font, c.name, x + 42, y + 66, {
+        scale: 1.1, align: 'centre', tint: active ? [1, 1, 1] : [0.62, 0.66, 0.82],
+      })
+    })
+
+    const pick = CHARACTERS[chosenCharacter]!
+    const box = { x: 96, y: FRAME_HEIGHT - 88, w: 288, h: 62 }
+    panel(box.x, box.y, box.w, box.h)
+    drawText(quads, font, pick.weightClass.toUpperCase(), box.x + 10, box.y + 8, { scale: 1.3, tint: [1, 0.85, 0.4] })
+    const rows: [string, number, [number, number, number]][] = [
+      ['SPEED', (pick.stats.topSpeed - 0.85) / 0.35, [0.4, 0.95, 1]],
+      ['ACCEL', (pick.stats.accel - 0.75) / 0.55, [0.5, 1, 0.6]],
+      ['GRIP', (pick.stats.handling - 0.8) / 0.45, [1, 0.75, 0.4]],
+    ]
+    rows.forEach(([label, value, tint], i) => {
+      drawText(quads, font, label, box.x + 118, box.y + 8 + i * 17, { scale: 1.1, tint: [0.75, 0.8, 0.95] })
+      statBar(box.x + 190, box.y + 11 + i * 17, value, tint)
+    })
+
+    drawText(quads, font, 'ARROWS CHOOSE    Z CONFIRM', FRAME_WIDTH / 2, FRAME_HEIGHT - 18, {
+      scale: 1.2, align: 'centre', tint: [0.65, 0.7, 0.9],
+    })
+  }
+
+  function drawResults(): void {
+    gl.disable(gl.DEPTH_TEST)
+    quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
+    quads.solid({ x: 0, y: 0, width: FRAME_WIDTH, height: FRAME_HEIGHT }, [0.04, 0.04, 0.12])
+    drawText(quads, font, 'RESULTS', FRAME_WIDTH / 2, 18, { scale: 2.6, align: 'centre', tint: [1, 0.9, 0.4] })
+    drawText(quads, font, definition.name, FRAME_WIDTH / 2, 48, { scale: 1.3, align: 'centre', tint: [0.7, 0.75, 0.95] })
+
+    drawText(quads, font, 'COINS', 282, 62, { scale: 0.9, tint: [0.55, 0.6, 0.78] })
+    if (grandPrix) drawText(quads, font, 'PTS', 322, 62, { scale: 0.9, tint: [0.55, 0.6, 0.78] })
+    drawText(quads, font, 'TIME', 442, 62, { scale: 0.9, align: 'right', tint: [0.55, 0.6, 0.78] })
+
+    const order = [...world.racers].sort((a, b) => a.place - b.place)
+    order.forEach((racer, i) => {
+      const y = 78 + i * 29
+      const mine = racer.isPlayer
+      if (mine) quads.solid({ x: 40, y: y - 5, width: 400, height: 27 }, [0.18, 0.16, 0.42])
+      const spec = CHARACTERS.find((c) => c.id === racer.characterId)!
+      drawText(quads, font, ordinal(racer.place), 52, y, { scale: 1.5, tint: [1, 0.88, 0.4] })
+      const tex = textures.get(`${racer.characterId}_d8`)
+      if (tex) quads.texture({ x: 108, y: y - 4, width: 26, height: 26 }, tex)
+      drawText(quads, font, spec.name, 142, y, { scale: 1.4, tint: mine ? [1, 1, 1] : [0.72, 0.76, 0.9] })
+      // Columns are spaced so the widest value in each still clears the next:
+      // a right-aligned time is ~64px, so points must end before x=376.
+      drawText(quads, font, `${racer.coins}`, 282, y, { scale: 1.3, tint: [1, 0.85, 0.3] })
+      if (grandPrix) {
+        drawText(quads, font, `+${pointsFor(racer.place)}`, 322, y, { scale: 1.3, tint: [0.6, 1, 0.7] })
+      }
+      drawText(quads, font, formatTime(racer.finishTick ?? 0), 442, y, { scale: 1.0, align: 'right', tint: [0.65, 0.7, 0.88] })
+    })
+
+    drawText(quads, font, 'Z CONTINUE', FRAME_WIDTH / 2, FRAME_HEIGHT - 18, {
+      scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
+    })
+  }
+
+  function drawStandings(): void {
+    gl.disable(gl.DEPTH_TEST)
+    quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
+    quads.solid({ x: 0, y: 0, width: FRAME_WIDTH, height: FRAME_HEIGHT }, [0.04, 0.04, 0.12])
+    const gp = grandPrix!
+    drawText(quads, font, gp.finished ? 'FINAL STANDINGS' : 'STANDINGS', FRAME_WIDTH / 2, 18, {
+      scale: 2.2, align: 'centre', tint: [1, 0.9, 0.4],
+    })
+    drawText(quads, font, `ROUND ${Math.min(gp.round, gp.courses.length)}/${gp.courses.length}`, FRAME_WIDTH / 2, 48, {
+      scale: 1.3, align: 'centre', tint: [0.7, 0.75, 0.95],
+    })
+
+    const ranked = [...gp.standings].sort((a, b) => a.position - b.position)
+    ranked.forEach((standing, i) => {
+      const y = 76 + i * 29
+      const spec = CHARACTERS.find((c) => c.id === standing.characterId)!
+      const mine = standing.characterId === CHARACTERS[chosenCharacter]!.id
+      if (mine) quads.solid({ x: 60, y: y - 5, width: 360, height: 26 }, [0.18, 0.16, 0.42])
+      drawText(quads, font, `${standing.position}`, 74, y, { scale: 1.5, tint: [1, 0.88, 0.4] })
+      const tex = textures.get(`${standing.characterId}_d8`)
+      if (tex) quads.texture({ x: 104, y: y - 4, width: 24, height: 24 }, tex)
+      drawText(quads, font, spec.name, 138, y, { scale: 1.4, tint: mine ? [1, 1, 1] : [0.72, 0.76, 0.9] })
+      drawText(quads, font, `${standing.points}`, 400, y, { scale: 1.6, align: 'right', tint: [0.6, 1, 0.7] })
+    })
+
+    drawText(quads, font, gp.finished ? 'Z RETURN TO COURSES' : 'Z NEXT RACE', FRAME_WIDTH / 2, FRAME_HEIGHT - 18, {
+      scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
+    })
+  }
+
   function drawSelect(time: number): void {
     gl.disable(gl.DEPTH_TEST)
     quads.begin({ width: FRAME_WIDTH, height: FRAME_HEIGHT })
@@ -338,24 +474,32 @@ async function boot(): Promise<void> {
     drawText(quads, font, 'SUPER KART', FRAME_WIDTH / 2, 26, { scale: 4, align: 'centre', tint: [1, 0.9, 0.4] })
     drawText(quads, font, 'CHOOSE A COURSE', FRAME_WIDTH / 2, 74, { scale: 1.6, align: 'centre', tint: [0.75, 0.8, 1] })
 
-    TRACKS.forEach((t, i) => {
-      const y = 112 + i * 30
+    const entries = [...TRACKS.map((t) => t.name), 'GRAND PRIX']
+    entries.forEach((label, i) => {
+      const y = 106 + i * 28
       const active = i === selected
       if (active) {
         const pulse = 0.55 + 0.2 * Math.abs(Math.sin(time * 3))
-        quads.solid({ x: 24, y: y - 6, width: 236, height: 26 }, [pulse * 0.35, pulse * 0.3, pulse * 0.8])
+        quads.solid({ x: 24, y: y - 6, width: 236, height: 25 }, [pulse * 0.35, pulse * 0.3, pulse * 0.8])
       }
-      drawText(quads, font, t.name, 34, y, { scale: 1.8, tint: active ? [1, 1, 1] : [0.6, 0.64, 0.8] })
+      const cup = i === TRACKS.length
+      drawText(quads, font, label, 34, y, {
+        scale: 1.7,
+        tint: active ? [1, 1, 1] : cup ? [1, 0.85, 0.45] : [0.6, 0.64, 0.8],
+      })
     })
 
     // Preview the highlighted course, drawn from its own geometry.
     const preview = { x: 292, y: 108, width: 164, height: 164 }
-    quads.solid({ x: preview.x - 3, y: preview.y - 3, width: preview.width + 6, height: preview.height + 6 }, [0.8, 0.84, 1])
-    quads.solid(preview, [0.03, 0.03, 0.1])
-    quads.texture(preview, previewTextures[selected]!)
-    drawText(quads, font, `${TRACKS[selected]!.laps} LAPS`, preview.x + preview.width / 2, preview.y + preview.height + 10, {
-      scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1],
-    })
+    panel(preview.x, preview.y, preview.width, preview.height)
+    const isCup = selected >= TRACKS.length
+    quads.texture(preview, previewTextures[isCup ? 0 : selected]!)
+    drawText(
+      quads, font,
+      isCup ? `${TRACKS.length} COURSES` : `${TRACKS[selected]!.laps} LAPS`,
+      preview.x + preview.width / 2, preview.y + preview.height + 10,
+      { scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1] },
+    )
 
     drawText(quads, font, 'UP/DOWN CHOOSE    Z START', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
       scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
@@ -366,18 +510,61 @@ async function boot(): Promise<void> {
     startRace()
   }
 
+  const confirmKey = (code: string) => code === 'KeyZ' || code === 'Space' || code === 'Enter'
+
   window.addEventListener('keydown', (e) => {
-    if (mode === 'select') {
-      if (e.code === 'ArrowUp') selected = (selected - 1 + TRACKS.length) % TRACKS.length
-      if (e.code === 'ArrowDown') selected = (selected + 1) % TRACKS.length
-      if (e.code === 'KeyZ' || e.code === 'Space' || e.code === 'Enter') {
-        loadTrack(selected)
+    if (mode === 'character') {
+      if (e.code === 'ArrowLeft') chosenCharacter = (chosenCharacter + CHARACTERS.length - 1) % CHARACTERS.length
+      if (e.code === 'ArrowRight') chosenCharacter = (chosenCharacter + 1) % CHARACTERS.length
+      if (e.code === 'ArrowUp') chosenCharacter = (chosenCharacter + CHARACTERS.length - 4) % CHARACTERS.length
+      if (e.code === 'ArrowDown') chosenCharacter = (chosenCharacter + 4) % CHARACTERS.length
+      if (confirmKey(e.code)) mode = 'course'
+      return
+    }
+
+    if (mode === 'course') {
+      const count = TRACKS.length + 1
+      if (e.code === 'ArrowUp') selected = (selected - 1 + count) % count
+      if (e.code === 'ArrowDown') selected = (selected + 1) % count
+      if (e.code === 'Escape') mode = 'character'
+      if (confirmKey(e.code)) {
+        if (selected >= TRACKS.length) {
+          grandPrix = createGrandPrix(raceRoster())
+          useTrack(currentCourse(grandPrix))
+        } else {
+          grandPrix = null
+          loadTrack(selected)
+        }
         mode = 'race'
       }
       return
     }
+
+    if (mode === 'results') {
+      if (!confirmKey(e.code)) return
+      if (grandPrix) {
+        mode = 'standings'
+      } else {
+        mode = 'course'
+      }
+      return
+    }
+
+    if (mode === 'standings') {
+      if (!confirmKey(e.code)) return
+      const gp = grandPrix!
+      if (gp.finished) {
+        grandPrix = null
+        mode = 'course'
+      } else {
+        useTrack(currentCourse(gp))
+        mode = 'race'
+      }
+      return
+    }
+
     if (e.code === 'KeyR') restart()
-    if (e.code === 'Escape') mode = 'select'
+    if (e.code === 'Escape') mode = 'course'
   })
 
   function tick(now: number): void {
@@ -389,6 +576,19 @@ async function boot(): Promise<void> {
       for (let t = 0; t < ticks; t++) {
         advanceRace(world, input, track)
         stepCamera()
+      }
+      // Let the finish flash on screen before cutting to the results.
+      if (player().finished) {
+        finishedAt += ticks
+        if (finishedAt > 150) {
+          finishedAt = 0
+          if (grandPrix) {
+            recordResults(grandPrix, new Map(world.racers.map((r) => [r.characterId, r.place])))
+          }
+          mode = 'results'
+        }
+      } else {
+        finishedAt = 0
       }
     }
     render(now - startedAt)
@@ -415,6 +615,25 @@ async function boot(): Promise<void> {
       release: (code: string) => window.dispatchEvent(new KeyboardEvent('keyup', { code })),
       restart,
       chooseTrack: (i: number) => { selected = i; loadTrack(i); mode = 'race' },
+      chooseCharacter: (i: number) => { chosenCharacter = i },
+      setMode: (m: string) => { mode = m as typeof mode },
+      getMode: () => mode,
+      startCup: () => {
+        grandPrix = createGrandPrix(raceRoster())
+        useTrack(currentCourse(grandPrix))
+        mode = 'race'
+      },
+      finishRace: () => {
+        // Jump to the end so the results and standings screens can be checked
+        // without driving three laps.
+        for (const r of world.racers) {
+          r.finished = true
+          r.finishTick = 60 * (80 + r.index * 3)
+        }
+        if (grandPrix) recordResults(grandPrix, new Map(world.racers.map((r) => [r.characterId, r.place])))
+        mode = 'results'
+      },
+      standings: () => grandPrix?.standings ?? null,
       trackName: () => definition.name,
       tracks: () => TRACKS.map((t) => t.name),
       pause: () => { running = false; cancelAnimationFrame(rafId) },

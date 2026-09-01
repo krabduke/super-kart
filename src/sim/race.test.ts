@@ -3,7 +3,7 @@ import { TrackModel } from './track3d'
 import { RAINBOW_ROAD } from '../content/rainbow-road'
 import {
   advanceDistance, advanceRace, coinSpeedBonus, createRace, gridPosition,
-  updatePlaces, COUNTDOWN_TICKS, type Racer,
+  updatePlaces, resolveCollisions, COUNTDOWN_TICKS, type Racer,
 } from './race'
 import { NEUTRAL_INPUT, type InputSnapshot } from './world'
 import { CHARACTERS } from '../art/characters'
@@ -152,4 +152,75 @@ describe('a race', () => {
     }
     expect(run()).toEqual(run())
   }, 40000)
+})
+
+describe('collisions', () => {
+  const twoKarts = (aId: string, bId: string) => {
+    const w = createRace(track, 5, [aId, bId], 1)
+    const [a, b] = w.racers as [Racer, Racer]
+    a.pos = { x: 0, y: 0, z: 0 }
+    b.pos = { x: 6, y: 0, z: 0 }
+    a.speed = b.speed = 1
+    return { w, a, b }
+  }
+
+  it('pushes overlapping karts apart', () => {
+    const { w, a, b } = twoKarts('nova', 'wisp')
+    resolveCollisions(w.racers)
+    expect(Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z))
+      .toBeGreaterThan(6)
+  })
+
+  it('leaves karts that are not touching alone', () => {
+    const { w, a, b } = twoKarts('nova', 'wisp')
+    b.pos = { x: 200, y: 0, z: 0 }
+    const before = { ...b.pos }
+    resolveCollisions(w.racers)
+    expect(b.pos).toEqual(before)
+  })
+
+  it('moves the light kart further than the heavy one', () => {
+    const { w, a, b } = twoKarts('zip', 'rhino')   // lightest vs heaviest
+    const startA = { ...a.pos }
+    const startB = { ...b.pos }
+    resolveCollisions(w.racers)
+    const movedLight = Math.abs(a.pos.x - startA.x)
+    const movedHeavy = Math.abs(b.pos.x - startB.x)
+    expect(movedLight).toBeGreaterThan(movedHeavy * 1.5)
+  })
+
+  it('costs the lighter kart more speed than the heavier one', () => {
+    const { w, a, b } = twoKarts('zip', 'rhino')
+    resolveCollisions(w.racers)
+    expect(a.speed).toBeLessThan(b.speed)
+  })
+
+  it('never resolves a kart against itself', () => {
+    const w = createRace(track, 5, ['nova'], 1)
+    const before = { ...w.racers[0]!.pos }
+    resolveCollisions(w.racers)
+    expect(w.racers[0]!.pos).toEqual(before)
+  })
+})
+
+describe('character stats', () => {
+  it('gives a heavy kart a higher top speed than a light one', () => {
+    const w = createRace(track, 5, ['zip', 'rhino'], 1)
+    expect(w.racers[1]!.stats.topSpeed).toBeGreaterThan(w.racers[0]!.stats.topSpeed)
+  })
+
+  it('gives a light kart better acceleration and handling', () => {
+    const w = createRace(track, 5, ['zip', 'rhino'], 1)
+    expect(w.racers[0]!.stats.accel).toBeGreaterThan(w.racers[1]!.stats.accel)
+    expect(w.racers[0]!.stats.handling).toBeGreaterThan(w.racers[1]!.stats.handling)
+  })
+
+  it('actually reaches a higher speed on a heavy kart over a long run', () => {
+    const light = createRace(track, 5, ['zip'], 1)
+    const heavy = createRace(track, 5, ['rhino'], 1)
+    for (const w of [light, heavy]) {
+      for (let t = 0; t < COUNTDOWN_TICKS + 60 * 30; t++) advanceRace(w, accel, track)
+    }
+    expect(heavy.racers[0]!.speed).toBeGreaterThan(light.racers[0]!.speed)
+  }, 30000)
 })

@@ -3,6 +3,7 @@ import { createKart3, stepKart3, type Kart3 } from './kart3d'
 import { aiInput, createAi, rubberBand, type AiState } from './ai'
 import { seedRng, type RngState } from './rng'
 import { NEUTRAL_INPUT, type InputSnapshot } from './world'
+import { add, scale, sub, v3 } from './vec'
 import { TUNING } from './tuning'
 import { buildPickups, stepItems, useItem, type ItemKind, type Pickup, type Projectile } from './items'
 
@@ -144,6 +145,43 @@ export function updatePlaces(racers: Racer[]): void {
   })
 }
 
+export const KART_RADIUS = 9
+const BUMP_SPEED_LOSS = 0.14
+
+/**
+ * Pushes overlapping karts apart, weighted by mass.
+ *
+ * Weight has to mean something beyond a number on a select screen, and this is
+ * where it pays: a heavy kart barely moves when a light one hits it, and shoves
+ * the light one clear. Both lose a little speed, so ramming is never free.
+ */
+export function resolveCollisions(racers: Racer[]): void {
+  for (let i = 0; i < racers.length; i++) {
+    for (let j = i + 1; j < racers.length; j++) {
+      const a = racers[i]!
+      const b = racers[j]!
+      if (a.respawn.active || b.respawn.active) continue
+
+      const between = sub(b.pos, a.pos)
+      const distance = Math.hypot(between.x, between.y, between.z)
+      const overlap = KART_RADIUS * 2 - distance
+      if (overlap <= 0 || distance < 1e-6) continue
+
+      const normal = scale(between, 1 / distance)
+      const total = a.stats.weight + b.stats.weight
+      // Each kart yields in proportion to the OTHER's weight.
+      a.pos = add(a.pos, scale(normal, -overlap * (b.stats.weight / total)))
+      b.pos = add(b.pos, scale(normal, overlap * (a.stats.weight / total)))
+
+      const lighter = a.stats.weight <= b.stats.weight ? a : b
+      const heavier = lighter === a ? b : a
+      lighter.speed *= 1 - BUMP_SPEED_LOSS
+      heavier.speed *= 1 - BUMP_SPEED_LOSS * 0.35
+      void v3
+    }
+  }
+}
+
 export function advanceRace(
   world: World,
   playerInput: InputSnapshot,
@@ -216,6 +254,7 @@ export function advanceRace(
     }
   }
 
+  resolveCollisions(world.racers)
   updatePlaces(world.racers)
   stepItems(world, track)
   if (world.racers.every((r) => r.finished)) world.phase = 'finished'

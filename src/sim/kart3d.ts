@@ -4,6 +4,7 @@ import { TUNING } from './tuning'
 import { angleFromVector, cos, sin, wrapAngle } from './trig'
 import { add, dot, normalise, scale, sub, v3, type Vec3 } from './vec'
 import type { DriftState, InputSnapshot, RespawnState } from './world'
+import { characterById, type CharacterStats } from '../content/characters'
 
 export const PHYSICS = {
   gravity: 0.085,
@@ -36,6 +37,7 @@ export type Kart3 = DriftSubject & {
   sHint: number
   /** total distance travelled along the track, for lap counting */
   progress: number
+  stats: CharacterStats
 }
 
 export function createKart3(track: TrackModel, s: number, lateral: number, characterId: string): Kart3 {
@@ -56,6 +58,7 @@ export function createKart3(track: TrackModel, s: number, lateral: number, chara
     respawn: { active: false, timer: 0 },
     sHint: s,
     progress: s,
+    stats: characterById(characterId).stats,
   }
 }
 
@@ -90,11 +93,11 @@ export function stepKart3(
   }
 
   // --- longitudinal ---
-  const maxSpeed = TUNING.maxSpeed * speedMul
+  const maxSpeed = TUNING.maxSpeed * speedMul * kart.stats.topSpeed
   if (input.brake) {
     kart.speed = Math.max(0, kart.speed + TUNING.brakeAccel)
   } else if (input.accel) {
-    kart.speed += TUNING.accel * Math.max(0, 1 - kart.speed / maxSpeed)
+    kart.speed += TUNING.accel * kart.stats.accel * Math.max(0, 1 - kart.speed / maxSpeed)
   } else {
     kart.speed *= TUNING.coastFriction
   }
@@ -109,7 +112,8 @@ export function stepKart3(
   if (input.steer !== 0 && kart.speed > 0) {
     // Steering in mid-air is weaker, so a jump is a commitment.
     const airFactor = kart.grounded ? 1 : 0.35
-    kart.facing = wrapAngle(kart.facing + input.steer * steerRateAt(kart.speed) * kart.steerAuthority * airFactor)
+    const rate = steerRateAt(kart.speed) * kart.stats.handling
+    kart.facing = wrapAngle(kart.facing + input.steer * rate * kart.steerAuthority * airFactor)
   }
   if (kart.drift.phase === 'grounded' || kart.drift.phase === 'boost') kart.heading = kart.facing
 
