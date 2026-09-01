@@ -1,0 +1,183 @@
+import { stepDrift, type DriftSubject } from './drift'
+import type { TrackModel } from './track3d'
+import { TUNING } from './tuning'
+import { cos, sin, wrapAngle } from './trig'
+import { add, dot, normalise, scale, sub, v3, type Vec3 } from './vec'
+import type { DriftState, InputSnapshot, RespawnState } from './world'
+
+export const PHYSICS = {
+  gravity: 0.085,
+  hopImpulse: 1.05,
+  /** how far above the road still counts as touching it */
+  groundSnap: 2.6,
+  /** how far past the edge before you are considered off the track */
+  edgeMargin: 2,
+  respawnFallTicks: 40,
+  respawnHoldTicks: 46,
+}
+
+export type Kart3 = DriftSubject & {
+  characterId: string
+  pos: Vec3
+  /** body yaw about world Y, in trig units */
+  facing: number
+  /** direction of travel; differs from facing only while drifting */
+  heading: number
+  speed: number
+  /** world-space vertical velocity */
+  vertical: number
+  grounded: boolean
+  boost: number
+  steerAuthority: number
+  hopHeight: number
+  drift: DriftState
+  respawn: RespawnState
+  /** last known arc length — the search hint that makes overpasses work */
+  sHint: number
+  /** total distance travelled along the track, for lap counting */
+  progress: number
+}
+
+export function createKart3(track: TrackModel, s: number, lateral: number, characterId: string): Kart3 {
+  const frame = track.frameAt(s)
+  const facing = headingFromVector(frame.forward)
+  return {
+    characterId,
+    pos: track.place(s, lateral, 0.5),
+    facing,
+    heading: facing,
+    speed: 0,
+    vertical: 0,
+    grounded: true,
+    boost: 0,
+    steerAuthority: 0,
+    hopHeight: 0,
+    drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false },
+    respawn: { active: false, timer: 0 },
+    sHint: s,
+    progress: s,
+  }
+}
+
+/** Yaw about Y, in trig units, from a world direction. */
+export function headingFromVector(dir: Vec3): number {
+  return wrapAngle(Math.round((Math.atan2(dir.z, dir.x) / (Math.PI * 2)) * 4096))
+}
+
+function steerRateAt(speed: number): number {
+  const t = Math.min(1, Math.max(0, speed / TUNING.maxSpeed))
+  return TUNING.steerRateLow + (TUNING.steerRateHigh - TUNING.steerRateLow) * t
+}
+
+export function stepKart3(kart: Kart3, input: InputSnapshot, track: TrackModel): void {
+  if (kart.respawn.active) {
+    stepRespawn3(kart, track)
+    return
+  }
+
+  const before = kart.drift.phase
+  stepDrift(kart, input)
+  // The 2D game faked the hop with a sprite offset. Here it is a real impulse,
+  // so a hop taken over a crest actually leaves the road.
+  if (before === 'grounded' && kart.drift.phase === 'hop' && kart.grounded) {
+    kart.vertical = PHYSICS.hopImpulse
+    kart.grounded = false
+  }
+
+  // --- longitudinal ---
+  const maxSpeed = TUNING.maxSpeed
+  if (input.brake) {
+    kart.speed = Math.max(0, kart.speed + TUNING.brakeAccel)
+  } else if (input.accel) {
+    kart.speed += TUNING.accel * Math.max(0, 1 - kart.speed / maxSpeed)
+  } else {
+    kart.speed *= TUNING.coastFriction
+  }
+  if (kart.speed > maxSpeed) kart.speed += (maxSpeed - kart.speed) * TUNING.overspeedDecay
+  if (kart.speed < 0.0005) kart.speed = 0
+
+  // --- steering ---
+  kart.steerAuthority = input.steer === 0
+    ? 0
+    : Math.min(1, kart.steerAuthority + 1 / TUNING.steerAuthorityRamp)
+
+  if (input.steer !== 0 && kart.speed > 0) {
+    // Steering in mid-air is weaker, so a jump is a commitment.
+    const airFactor = kart.grounded ? 1 : 0.35
+    kart.facing = wrapAngle(kart.facing + input.steer * steerRateAt(kart.speed) * kart.steerAuthority * airFactor)
+  }
+  if (kart.drift.phase === 'grounded' || kart.drift.phase === 'boost') kart.heading = kart.facing
+
+  // --- move along the surface ---
+  const query = track.query(kart.pos, kart.sHint)
+  kart.sHint = query.s
+
+  let forward = v3(cos(kart.heading), 0, sin(kart.heading))
+  if (kart.grounded) {
+    // Project the heading onto the road plane so climbing a hill does not
+    // shorten the distance travelled along it.
+    const up = query.frame.up
+    forward = normalise(sub(forward, scale(up, dot(forward, up))))
+  }
+  kart.pos = add(kart.pos, scale(forward, kart.speed + kart.boost))
+
+  // --- gravity and ground contact ---
+  kart.vertical -= PHYSICS.gravity
+  kart.pos = add(kart.pos, v3(0, kart.vertical, 0))
+
+  const after = track.query(kart.pos, kart.sHint)
+  kart.sHint = after.s
+
+  if (after.altitude <= PHYSICS.groundSnap && kart.vertical <= 0) {
+    kart.pos = add(after.surface, scale(after.frame.up, 0.05))
+    kart.vertical = 0
+    kart.grounded = true
+  } else {
+    kart.grounded = false
+  }
+
+  kart.hopHeight = Math.max(0, after.altitude)
+  kart.progress = after.s
+
+  if (Math.abs(after.lateral) > after.frame.halfWidth + PHYSICS.edgeMargin) {
+    beginRespawn3(kart)
+  }
+
+  if (kart.boost > 0) {
+    kart.boost = Math.max(0, kart.boost - TUNING.boostImpulse / TUNING.boostDecayTicks)
+  }
+}
+
+export function beginRespawn3(kart: Kart3): void {
+  kart.respawn.active = true
+  kart.respawn.timer = 0
+  kart.speed = 0
+  kart.boost = 0
+  kart.vertical = 0
+  kart.steerAuthority = 0
+  kart.drift.phase = 'grounded'
+  kart.drift.timer = 0
+  kart.drift.charge = 0
+  kart.drift.direction = 0
+}
+
+export function stepRespawn3(kart: Kart3, track: TrackModel): void {
+  kart.respawn.timer++
+  const total = PHYSICS.respawnFallTicks + PHYSICS.respawnHoldTicks
+
+  if (kart.respawn.timer <= PHYSICS.respawnFallTicks) {
+    kart.pos = add(kart.pos, v3(0, -1.6, 0)) // keep falling, visibly
+    return
+  }
+  if (kart.respawn.timer >= total) {
+    const frame = track.frameAt(kart.sHint)
+    kart.pos = track.place(kart.sHint, 0, 1)
+    kart.facing = headingFromVector(frame.forward)
+    kart.heading = kart.facing
+    kart.vertical = 0
+    kart.grounded = true
+    kart.hopHeight = 0
+    kart.respawn.active = false
+    kart.respawn.timer = 0
+  }
+}

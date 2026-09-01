@@ -1,6 +1,14 @@
 # super-kart — design
 
-**Status:** approved 2026-09-01
+> **SUPERSEDED on 2026-09-01** by `2026-09-01-super-kart-3d-design.md`.
+>
+> This document specifies a flat Mode-7 game in the 1992 SNES style. That was
+> built, and it worked. It was then superseded by a direction change: modern
+> Mario Kart mechanics with Mario Kart DS visuals, which requires elevation —
+> the one thing this design rules out permanently. Kept because the reasoning
+> here is still why the deterministic simulation core is shaped as it is.
+
+**Status:** superseded
 **Target:** a browser kart racer with the visual language of Super Mario Kart (SNES, 1992) and the frame-accuracy of a modern engine.
 
 ---

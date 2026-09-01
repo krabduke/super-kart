@@ -1,20 +1,23 @@
 import { createBitmap, setPixel, type Bitmap } from './png'
+import { scaleRgb } from './colour'
 import type { KartSpec } from './characters'
 
 export const UNIQUE_DIRECTIONS = 9
 export const DIRECTION_BUCKETS = 16
-const S = 32
+export const SPRITE_SIZE = 64
 
-const OUTLINE = 0x101010
-const TYRE = 0x282828
-const TYRE_HI = 0x505050
-const GLASS = 0x88c8f8
-const HELMET_HI = 0xf8f8f8
+const OUTLINE = 0x0d0d14
+const TYRE = 0x22222c
+const TYRE_RIM = 0x5a5a68
+const METAL = 0x9aa0b0
+const GLASS = 0x8fd8ff
 
 export const FRAME_NAMES = [
   'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8',
   'hop', 'spin0', 'spin1', 'squash',
 ]
+
+const S = SPRITE_SIZE
 
 function transparent(): Bitmap {
   return createBitmap(S, S, 0x000000, 0)
@@ -26,65 +29,85 @@ function box(b: Bitmap, x0: number, y0: number, x1: number, y1: number, c: numbe
   }
 }
 
-/** Filled box with a one-pixel dark border. At 32px an outline is what makes it read. */
+/** Filled box with a one-pixel dark border — the outline is what makes it read. */
 function panel(b: Bitmap, x0: number, y0: number, x1: number, y1: number, c: number): void {
   box(b, x0 - 1, y0 - 1, x1 + 1, y1 + 1, OUTLINE)
   box(b, x0, y0, x1, y1, c)
 }
 
+function ellipse(b: Bitmap, cx: number, cy: number, rx: number, ry: number, c: number): void {
+  for (let y = Math.round(cy - ry); y <= Math.round(cy + ry); y++) {
+    const dy = (y - cy) / ry
+    const half = rx * Math.sqrt(Math.max(0, 1 - dy * dy))
+    box(b, cx - half, y, cx + half, y, c)
+  }
+}
+
 function wheel(b: Bitmap, cx: number, cy: number, w: number, h: number): void {
   panel(b, cx - w, cy - h, cx + w, cy + h, TYRE)
-  box(b, cx - w, cy - h, cx + w, cy - h, TYRE_HI)
+  box(b, cx - w, cy - h, cx + w, cy - h + 1, TYRE_RIM)
+  box(b, cx - w + 1, cy - 2, cx + w - 1, cy, TYRE_RIM)
 }
 
 /**
- * Frames 0..8 span a half turn: 0 is the kart seen from directly behind, 4 is
- * side-on, 8 is head-on. The renderer mirrors these for the other seven of the
- * sixteen buckets.
+ * Frames 0..8 span a half turn: 0 is directly behind, 4 is side-on, 8 is
+ * head-on. The renderer mirrors these for the other seven of sixteen buckets.
  *
- * Two things carry the read at this size. A kart is WIDER on screen side-on
- * than from behind, because you are then looking down its length — so the body
- * grows toward frame 4 and shrinks again toward 8. And the wheels are drawn
- * over the chassis, not under it: hidden wheels were what made the first
- * attempt look like a teal brick.
+ * Authored at 64px rather than the SNES 32: the kart is the one thing on screen
+ * you look at continuously, and at 32 it could only ever be a coloured block.
+ * The driver is drawn as a separate figure from the kart — head, shirt, arms —
+ * because that separation is what makes a racer read as a character.
  */
 function drawBody(b: Bitmap, spec: KartSpec, dirIndex: number): void {
   const theta = (dirIndex / (UNIQUE_DIRECTIONS - 1)) * Math.PI
-  const side = Math.abs(Math.sin(theta))       // 0 rear/front, 1 side-on
-  const facingUs = (1 - Math.cos(theta)) / 2   // 0 rear, 1 head-on
-  const cx = 16
+  const side = Math.abs(Math.sin(theta))
+  const facingUs = (1 - Math.cos(theta)) / 2
+  const cx = 32
+  const lean = side * 4 * (dirIndex > 4 ? -1 : 1)
 
-  // A kart is wider on screen side-on than from behind, because side-on you are
-  // looking down its length.
-  const halfW = 7 + side * 4
+  // A kart is longer than it is wide, so it covers more screen side-on.
+  const halfW = 15 + side * 7
 
-  // hard contact shadow — an ellipse, never a soft blob
-  box(b, cx - halfW - 1, 27, cx + halfW + 1, 27, OUTLINE)
+  ellipse(b, cx, 57, halfW + 3, 3.2, OUTLINE)
 
-  // wheels: small, dark, and set OUTSIDE the body so the kart has a stance.
-  // Tucked inside the chassis they vanish and the sprite reads as a stack of boxes.
-  wheel(b, cx - halfW - 1, 23, 2, 3)
-  wheel(b, cx + halfW + 1, 23, 2, 3)
+  // Rear wheels, set outside the shell so the kart has a stance.
+  wheel(b, cx - halfW - 2, 47, 4, 8 - side * 2)
+  wheel(b, cx + halfW + 2, 47, 4, 8 - side * 2)
 
-  // kart body: a low wedge under the driver
-  panel(b, cx - halfW + 1, 19, cx + halfW - 1, 25, spec.body)
-  box(b, cx - halfW + 1, 24, cx + halfW - 1, 25, spec.trim)
-  // rear bumper reads only when you are behind it
-  if (facingUs < 0.4) box(b, cx - halfW + 2, 20, cx + halfW - 2, 21, spec.trim)
+  // Shell, with a darker skirt along the bottom.
+  panel(b, cx - halfW, 36, cx + halfW, 52, spec.body)
+  box(b, cx - halfW, 47, cx + halfW, 52, spec.trim)
+  box(b, cx - halfW, 36, cx + halfW, 38, scaleRgb(spec.body, 1.25))
 
-  // driver: the hero of the sprite, as on the SNES. Torso, then helmet.
-  const lean = side * 2 * (dirIndex > 4 ? -1 : 1)
-  panel(b, cx - 5 + lean, 13, cx + 5 + lean, 20, spec.trim)
-  panel(b, cx - 4 + lean, 7, cx + 4 + lean, 13, spec.body)
-  box(b, cx - 3 + lean, 7, cx + 3 + lean, 7, HELMET_HI)
+  if (facingUs < 0.45) {
+    // Engine block and exhausts, visible only from behind.
+    panel(b, cx - halfW + 6, 30, cx + halfW - 6, 40, spec.trim)
+    box(b, cx - halfW + 2, 30, cx - halfW + 6, 37, METAL)
+    box(b, cx + halfW - 6, 30, cx + halfW - 2, 37, METAL)
+  }
+
+  // Seat back.
+  panel(b, cx - 10 + lean, 26, cx + 10 + lean, 40, spec.trim)
+
+  // Driver: shirt, then arms out to the wheel, then head.
+  panel(b, cx - 9 + lean, 20, cx + 9 + lean, 34, spec.shirt)
+  panel(b, cx - 13 + lean, 24, cx - 8 + lean, 31, spec.shirt)
+  panel(b, cx + 8 + lean, 24, cx + 13 + lean, 31, spec.shirt)
+  box(b, cx - 13 + lean, 29, cx - 9 + lean, 31, spec.driver)
+  box(b, cx + 9 + lean, 29, cx + 13 + lean, 31, spec.driver)
+
+  panel(b, cx - 8 + lean, 8, cx + 8 + lean, 22, spec.driver)
+
+  // Helmet, with a peak that reads as a silhouette at any size.
+  panel(b, cx - 9 + lean, 4, cx + 9 + lean, 14, spec.body)
+  box(b, cx - 9 + lean, 4, cx + 9 + lean, 6, scaleRgb(spec.body, 1.3))
 
   if (facingUs > 0.55) {
-    // head-on: a face under a visor
-    box(b, cx - 3 + lean, 9, cx + 3 + lean, 10, GLASS)
-    box(b, cx - 2 + lean, 11, cx + 2 + lean, 12, spec.driver)
-  } else if (facingUs > 0.25) {
-    // three-quarter: only the edge of the visor catches the light
-    box(b, cx + lean, 9, cx + 3 + lean, 10, GLASS)
+    box(b, cx - 10 + lean, 13, cx + 10 + lean, 15, spec.trim)   // peak, seen head-on
+    box(b, cx - 6 + lean, 16, cx + 6 + lean, 19, GLASS)          // goggles
+    box(b, cx - 3 + lean, 20, cx + 3 + lean, 21, scaleRgb(spec.driver, 0.7))
+  } else if (facingUs > 0.2) {
+    box(b, cx + 1 + lean, 16, cx + 7 + lean, 19, GLASS)
   }
 }
 
@@ -104,20 +127,19 @@ export function buildKartFrames(spec: KartSpec): Bitmap[] {
   const frames: Bitmap[] = []
   for (let i = 0; i < UNIQUE_DIRECTIONS; i++) frames.push(frameFor(spec, i))
 
-  // hop: the rear view lifted, its shadow left behind and shrunk
+  // Hop: the rear view lifted, its shadow left behind on the road.
   const hop = frameFor(spec, 0)
-  shiftUp(hop, 6)
-  box(hop, 12, 27, 20, 27, OUTLINE)
+  shiftUp(hop, 10)
+  ellipse(hop, 32, 57, 12, 2.4, OUTLINE)
   frames.push(hop)
 
-  // spin-out: two frames of the body slewed round, reused from the turn set
   frames.push(frameFor(spec, 3))
   frames.push(frameFor(spec, 6))
 
-  // squashed flat
   const squash = transparent()
-  panel(squash, 5, 23, 27, 26, spec.body)
-  box(squash, 5, 25, 27, 26, spec.trim)
+  panel(squash, 10, 46, 54, 54, spec.body)
+  box(squash, 10, 51, 54, 54, spec.trim)
+  ellipse(squash, 32, 57, 24, 2.4, OUTLINE)
   frames.push(squash)
 
   return frames

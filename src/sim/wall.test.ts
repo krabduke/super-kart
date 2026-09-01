@@ -17,10 +17,23 @@ const FORBIDDEN = [
   /Math\.cos\(/,
 ]
 
-// trig.ts is the one sanctioned place Math.sin may appear: it builds the table
-// once so no consumer ever calls the engine's trig directly. Keeping the
-// exception here, as a list, makes it visible instead of silent.
-const ALLOWLIST = new Set(['src/sim/trig.ts'])
+// Two sanctioned places may name the engine's trig, both because they run it
+// ONCE at load rather than per tick: trig.ts builds the angle table, and vec.ts
+// holds the rotation used to bank track frames, which TrackModel precomputes in
+// its constructor. determinism.test.ts enforces the part that actually matters
+// — that a simulation tick calls neither.
+const ALLOWLIST = new Set(['src/sim/trig.ts', 'src/sim/vec.ts'])
+
+/**
+ * Strip comments before scanning. The guard is about what the code DOES, and a
+ * rule that also reads prose fails on an English sentence containing the word
+ * "window" — which trains you to reword comments to appease a test, or worse,
+ * to loosen the rule that is actually protecting the simulation.
+ */
+function codeOnly(source: string): string[] {
+  const withoutBlocks = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+  return withoutBlocks.split('\n').map((line) => line.replace(/\/\/.*$/, ''))
+}
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((e) => {
@@ -34,8 +47,7 @@ describe('the sim/render wall', () => {
     const offences: string[] = []
     for (const file of walk('src/sim')) {
       if (file.endsWith('.test.ts') || ALLOWLIST.has(file)) continue
-      readFileSync(file, 'utf8')
-        .split('\n')
+      codeOnly(readFileSync(file, 'utf8'))
         .forEach((line, i) => {
           for (const rx of FORBIDDEN) {
             if (rx.test(line)) offences.push(`${file}:${i + 1} matched ${rx}`)

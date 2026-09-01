@@ -1,8 +1,8 @@
 # super-kart
 
-A kart racer with the visual language of Super Mario Kart (SNES, 1992) and the
-frame-accuracy of a modern engine. Flat Mode-7 world, sprite racers, split
-screen with a map panel — running on a locked 60Hz deterministic simulation.
+A 3D kart racer with the visual language of Mario Kart DS — a luminous tiled
+rainbow road with gold star fences, real hills and banked corners, sprite
+racers — running on a locked 60Hz deterministic simulation.
 
 Original art throughout. No Nintendo assets, at any stage.
 
@@ -12,12 +12,13 @@ Original art throughout. No Nintendo assets, at any stage.
 npm install
 npm run art      # generates every sprite and track bitmap into public/assets
 npm run dev      # http://localhost:4500
-npm test         # 133 tests
+npm test         # 93 tests
 npm run build    # typecheck + production bundle
 ```
 
 `npm run art` is not optional on a fresh clone — `public/assets/` is gitignored
-because every pixel in it is generated from `src/art/`.
+because every sprite in it is generated from `src/art/`. The track itself is not
+art at all: its surface is computed in a fragment shader.
 
 ## Controls
 
@@ -34,10 +35,10 @@ Gamepads work too; the last device touched owns Player 1.
 ## How it is put together
 
 ```
-  input/          →   sim/            →   render/
-  keyboard,           deterministic       WebGL2, Mode-7,
-  gamepad             physics, drift,     sprites, HUD
-                      surfaces, respawn
+  input/          →   sim/                  →   render/
+  keyboard,           deterministic 3D          WebGL2, perspective,
+  gamepad             physics, drift,           procedural rainbow,
+                      spline track model        star rails, billboards
 ```
 
 **`sim/` is pure.** No DOM, no WebGL, no `Date.now`, no `Math.random`, no
@@ -50,26 +51,42 @@ three become rewrites without it.
 
 A few consequences worth knowing before you edit anything:
 
-- **Angles are integers on a lookup table** (`sim/trig.ts`), 4096 to a turn.
-  `Math.sin` is not guaranteed bit-identical across JS engines, so a replay
-  recorded in one browser would desync in another.
+- **Angles are integers on a lookup table** (`sim/trig.ts`), 4096 to a turn, and
+  the track's frames are precomputed at load. `Math.sin` is not guaranteed
+  bit-identical across JS engines, so a replay recorded in one browser would
+  desync in another. `sim/determinism.test.ts` enforces this by spying on
+  `Math.sin/cos/tan/atan2` across 90 ticks and asserting zero calls.
+- **A track is a 3D spline**, not a bitmap: control points with a half-width and
+  a bank angle. Rainbow Road's shape is a polar curve whose corner radii and
+  gradients were swept numerically — the first attempt had a 47% grade and a
+  corner tighter than the road was wide.
 - **Steering is quantized to `-1 | 0 | 1`** at the input boundary. Analog feel
   comes from a per-tick authority ramp in the physics, not from a float axis.
 - **Every feel constant lives in `sim/tuning.ts`.** Tuning is the actual work on
   a kart game, so it gets one file rather than numbers scattered across ten.
-- **Art is code.** `src/art/` generates all 104 kart frames and the track
-  bitmaps. Re-tinting a character is one line; a palette change is one diff.
+- **Art is code.** `src/art/` generates all 104 kart frames. Re-tinting a
+  character is one line. The road surface is not art but a shader: the rainbow
+  runs *along* the direction of travel, and a tile grid supplies the motion cue.
 
 ## Documents
 
-- `docs/specs/2026-09-01-super-kart-design.md` — the design, and why
-- `docs/plans/2026-09-01-drivable-rainbow-road.md` — the plan for milestones 1–2
+- `docs/specs/2026-09-01-super-kart-3d-design.md` — the current design, and why
+- `docs/specs/2026-09-01-super-kart-design.md` — the superseded Mode-7 design
+- `docs/plans/2026-09-01-drivable-rainbow-road.md` — the plan the first build followed
 
 ## Where it is up to
 
-Milestones 1 and 2 are done: Rainbow Road renders, you can drive it, hop into a
-drift, earn a mini-turbo, and fall off the edge to be replaced on the racing
-line. Two full autopilot laps run clean at 21.8s and 28.3s.
+Rainbow Road renders in 3D with real hills and banked corners. You can drive it,
+hop into a drift, earn a mini-turbo, launch off a crest, and fall off the edge to
+be replaced on the racing line. A lap is about 31 seconds.
 
 Not built yet: items, coins, AI opponents, lap and position logic, characters as
-stats, audio, split-screen, Battle, and tracks 2–8. Each gets its own plan.
+stats, audio, split-screen, Battle, and further tracks.
+
+## Debugging
+
+`window.__kart` is exposed in dev: `state()` reads the simulation, `pause()` /
+`resume()` / `step(n, input)` drive it a tick at a time, and `snapshot()` reads
+a frame out of the framebuffer. POST that to `/__frame/<name>` and the dev
+server writes it to `.frames/` — Playwright's page screenshot times out against
+this canvas, so that endpoint is how frames actually get captured.

@@ -1,13 +1,26 @@
 import { TUNING } from './tuning'
 import { wrapAngle } from './trig'
-import type { InputSnapshot, Kart } from './world'
+import type { DriftState, InputSnapshot } from './world'
+
+/**
+ * The drift machine only ever touched these five fields. Narrowing the
+ * parameter from the whole Kart lets the 3D kart reuse it unchanged, rather
+ * than forking a second copy of the mechanic the game lives on.
+ */
+export type DriftSubject = {
+  speed: number
+  facing: number
+  hopHeight: number
+  boost: number
+  drift: DriftState
+}
 
 /** Height above the plane at t in [0,1] through the hop — a simple arc. */
 function hopArc(t: number): number {
   return TUNING.hopPeakHeight * 4 * t * (1 - t)
 }
 
-export function stepDrift(kart: Kart, input: InputSnapshot): void {
+export function stepDrift(kart: DriftSubject, input: InputSnapshot): void {
   const d = kart.drift
   // Rising edge only. Without this, holding the button re-hops the instant you
   // land, and you can never actually enter a drift.

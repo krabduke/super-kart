@@ -1,15 +1,18 @@
 import { describe, it, expect } from 'vitest'
-import { createWorld, NEUTRAL_INPUT, type Kart, type InputSnapshot } from './world'
+import { NEUTRAL_INPUT, type InputSnapshot } from './world'
+import type { DriftSubject } from './drift'
 import { TUNING } from './tuning'
 import { stepDrift } from './drift'
 
-const makeKart = (speed = 1): Kart => {
-  const k = createWorld(1, [{ pos: { x: 0, y: 0 }, facing: 0, characterId: 'nova' }]).karts[0]!
-  k.speed = speed
-  return k
-}
+const makeKart = (speed = 1): DriftSubject => ({
+  speed,
+  facing: 0,
+  hopHeight: 0,
+  boost: 0,
+  drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false },
+})
 const input = (p: Partial<InputSnapshot> = {}): InputSnapshot => ({ ...NEUTRAL_INPUT, ...p })
-const feed = (k: Kart, i: InputSnapshot, ticks: number) => {
+const feed = (k: DriftSubject, i: InputSnapshot, ticks: number) => {
   for (let t = 0; t < ticks; t++) stepDrift(k, i)
 }
 
@@ -93,11 +96,13 @@ describe('mini-turbo', () => {
 })
 
 describe('the slide itself', () => {
-  it('points the body away from the direction of travel', () => {
+  it('rotates the body while the drift is held', () => {
     const k = makeKart()
     feed(k, input({ hop: true, steer: 1 }), TUNING.hopTicks + 2)
-    k.heading = k.facing
+    const atEntry = k.facing
     feed(k, input({ hop: true, steer: 1 }), 15)
-    expect(k.facing).not.toBe(k.heading)
+    // The body turns faster than the direction of travel; that gap is the slide.
+    // kart3d holds the travel heading, so here we only assert the body moved.
+    expect(k.facing).not.toBe(atEntry)
   })
 })

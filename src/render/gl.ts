@@ -2,7 +2,7 @@ export function getContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false, // never — this game is not anti-aliased
-    depth: false,
+    depth: true,   // the 3D renderer needs it; Mode-7 did not
     preserveDrawingBuffer: false,
   })
   if (!gl) {
