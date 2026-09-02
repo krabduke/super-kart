@@ -12,7 +12,7 @@ Original art throughout. No Nintendo assets, at any stage.
 npm install
 npm run art      # generates every sprite and track bitmap into public/assets
 npm run dev      # http://localhost:4500
-npm test         # 200 tests
+npm test         # 267 tests
 npm run build    # typecheck + production bundle
 ```
 
@@ -31,6 +31,7 @@ art at all: its surface is computed in a fragment shader.
 | `Space` | use item |
 | `R` | restart the race |
 | `Esc` | back to course select |
+| `C` | look behind |
 | `M` | mute |
 
 Gamepads work too; the last device touched owns Player 1.
@@ -89,6 +90,13 @@ own geometry and its own look, all driven by the same shaders through a theme.
 **Items:** boost, green shell, homing shell, banana, star, lightning, ghost,
 feather. Odds depend on your position, so the back of the field gets the
 weapons — that asymmetry is the catch-up mechanic.
+
+**Driving:** three drift tiers (mini, super, ultra — read them off the spark
+colour), slipstream when you tuck in behind someone, tricks off a jump, dash
+pads, ramps with gliders, and a verge that slows you rather than killing you.
+
+**Classes:** 50, 100, 150 and 200cc. They change a course's character, not just
+its numbers — at 200cc, braking finally matters.
 
 **Characters:** eight racers across three weight classes, whose stats trade off
 against each other — a light kart wins the start and the hairpins, a heavy one

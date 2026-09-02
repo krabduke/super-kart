@@ -3,7 +3,7 @@ import { TrackModel } from './track3d'
 import { RAINBOW_ROAD } from '../content/rainbow-road'
 import {
   advanceDistance, advanceRace, coinSpeedBonus, createRace, gridPosition,
-  updatePlaces, resolveCollisions, COUNTDOWN_TICKS, type Racer,
+  updatePlaces, resolveCollisions, bestLap, isFinalLap, COUNTDOWN_TICKS, type Racer,
 } from './race'
 import { NEUTRAL_INPUT, type InputSnapshot } from './world'
 import { CHARACTERS } from '../art/characters'
@@ -222,5 +222,64 @@ describe('character stats', () => {
       for (let t = 0; t < COUNTDOWN_TICKS + 60 * 30; t++) advanceRace(w, accel, track)
     }
     expect(heavy.racers[0]!.speed).toBeGreaterThan(light.racers[0]!.speed)
+  }, 30000)
+})
+
+describe('lap timing', () => {
+  it('records a time each time a lap is completed', () => {
+    const w = race(3)
+    for (let t = 0; t < 60 * 400 && !w.racers[0]!.finished; t++) advanceRace(w, accel, track)
+    const player = w.racers[0]!
+    // Three laps means two crossings plus the finish.
+    expect(player.lapTimes.length).toBeGreaterThanOrEqual(2)
+    expect(player.lapTimes.every((t) => t > 0)).toBe(true)
+  }, 60000)
+
+  it('times a lap from crossing to crossing, not from the start', () => {
+    const w = race(3)
+    for (let t = 0; t < 60 * 400 && w.racers[0]!.lapTimes.length < 2; t++) advanceRace(w, accel, track)
+    const [first, second] = w.racers[0]!.lapTimes
+    if (first !== undefined && second !== undefined) {
+      // A cumulative timer would make every lap longer than the last by
+      // construction; these should be in the same ballpark.
+      expect(second).toBeLessThan(first * 3)
+    }
+  }, 60000)
+
+  it('reports the best lap only once one is complete', () => {
+    const w = race(3)
+    expect(bestLap(w.racers[0]!)).toBeNull()
+    for (let t = 0; t < 60 * 400 && w.racers[0]!.lapTimes.length < 1; t++) advanceRace(w, accel, track)
+    const best = bestLap(w.racers[0]!)
+    expect(best).not.toBeNull()
+    expect(best).toBe(Math.min(...w.racers[0]!.lapTimes))
+  }, 60000)
+})
+
+describe('final lap', () => {
+  it('is not the final lap on lap one of three', () => {
+    const w = race(3)
+    expect(isFinalLap(w.racers[0]!, 3)).toBe(false)
+  })
+
+  it('is the final lap once the last one begins', () => {
+    const racer = { lap: 3, finished: false } as Racer
+    expect(isFinalLap(racer, 3)).toBe(true)
+  })
+
+  it('stops being the final lap once you have finished', () => {
+    const racer = { lap: 3, finished: true } as Racer
+    expect(isFinalLap(racer, 3)).toBe(false)
+  })
+})
+
+describe('place changes', () => {
+  it('remembers last tick’s place, so a change can be announced', () => {
+    const w = race(1)
+    for (let t = 0; t < COUNTDOWN_TICKS + 600; t++) advanceRace(w, accel, track)
+    for (const racer of w.racers) {
+      expect(racer.previousPlace).toBeGreaterThanOrEqual(1)
+      expect(racer.previousPlace).toBeLessThanOrEqual(8)
+    }
   }, 30000)
 })

@@ -36,7 +36,13 @@ export type Racer = Kart3 & {
   totalDistance: number
   previousS: number
   lap: number
+  /** completed lap times, in ticks */
+  lapTimes: number[]
+  /** raceTick the current lap began on */
+  lapStartTick: number
   place: number
+  /** place last tick, so the HUD can announce a change */
+  previousPlace: number
   finished: boolean
   finishTick: number | null
   coins: number
@@ -101,7 +107,10 @@ export function createRace(
       totalDistance: 0,
       previousS: kart.sHint,
       lap: 1,
+      lapTimes: [],
+      lapStartTick: 0,
       place: index + 1,
+      previousPlace: index + 1,
       finished: false,
       finishTick: null,
       coins: 0,
@@ -133,6 +142,16 @@ export function createRace(
 }
 
 /** Coins raise top speed. Ten of them is worth about 12%. */
+/** The fastest completed lap, in ticks, or null if none is complete. */
+export function bestLap(racer: Racer): number | null {
+  return racer.lapTimes.length ? Math.min(...racer.lapTimes) : null
+}
+
+/** True while the leader-relative final lap is in progress for this racer. */
+export function isFinalLap(racer: Racer, totalLaps: number): boolean {
+  return !racer.finished && racer.lap >= totalLaps
+}
+
 export function coinSpeedBonus(coins: number): number {
   return 1 + Math.min(coins, TUNING.coinCap) * TUNING.coinSpeedPerCoin
 }
@@ -315,7 +334,15 @@ export function advanceRace(
     const delta = advanceDistance(racer.previousS, racer.sHint, track.length)
     racer.previousS = racer.sHint
     racer.totalDistance += delta
-    racer.lap = Math.max(1, Math.floor(racer.totalDistance / track.length) + 1)
+
+    const lap = Math.max(1, Math.floor(racer.totalDistance / track.length) + 1)
+    if (lap > racer.lap) {
+      // Timed from crossing to crossing rather than from the start, so a lap
+      // time means the same thing on lap one as on lap three.
+      racer.lapTimes.push(world.raceTick - racer.lapStartTick)
+      racer.lapStartTick = world.raceTick
+    }
+    racer.lap = lap
 
     if (racer.totalDistance >= world.totalLaps * track.length) {
       racer.finished = true
@@ -326,6 +353,7 @@ export function advanceRace(
 
   stepSlipstream(world.racers)
   resolveCollisions(world.racers)
+  for (const racer of world.racers) racer.previousPlace = racer.place
   updatePlaces(world.racers)
   stepItems(world, track)
   if (world.racers.every((r) => r.finished)) world.phase = 'finished'

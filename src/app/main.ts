@@ -1,6 +1,6 @@
 import { TrackModel } from '../sim/track3d'
 import { TRACKS, resolveFeatures, type TrackDefinition } from '../content/tracks'
-import { advanceRace, createRace, COUNTDOWN_TICKS, ENGINE_CLASSES, type EngineClass, type Racer, type World } from '../sim/race'
+import { advanceRace, bestLap, createRace, isFinalLap, COUNTDOWN_TICKS, ENGINE_CLASSES, type EngineClass, type Racer, type World } from '../sim/race'
 import { aiInput, createAi } from '../sim/ai'
 import { ITEM_RULES } from '../sim/items'
 import { TUNING } from '../sim/tuning'
@@ -136,6 +136,10 @@ async function boot(): Promise<void> {
     world = createRace(track, Date.now() & 0xffff, raceRoster(), definition.laps, engine())
     camYaw = world.racers[0]!.facing
     fov = CAMERA.fovY
+    bannerText = ''
+    bannerTicks = 0
+    lastAnnouncedLap = 1
+    placeFlashTicks = 0
   }
 
   function useTrack(def: TrackDefinition): void {
@@ -176,6 +180,14 @@ async function boot(): Promise<void> {
     }
   }
 
+  // Announcements: a banner fades after a moment rather than sitting there.
+  let bannerText = ''
+  let bannerTicks = 0
+  let lastAnnouncedLap = 1
+  let placeFlashTicks = 0
+  let placeWentUp = false
+  let lookBehind = false
+
   let accumulator = 0
   let last = performance.now()
   const startedAt = performance.now()
@@ -184,14 +196,41 @@ async function boot(): Promise<void> {
 
   const player = (): Racer => world.racers.find((r) => r.isPlayer)!
 
+  /**
+   * Lap banners and the position flash.
+   *
+   * Kept out of the render path and called by everything that advances the
+   * race, so the debug driver sees the same announcements the real loop does —
+   * living only inside tick() meant they never fired under test.
+   */
+  function updateAnnouncements(ticks: number): void {
+    const p = player()
+    if (p.lap > lastAnnouncedLap) {
+      lastAnnouncedLap = p.lap
+      if (isFinalLap(p, definition.laps)) {
+        bannerText = 'FINAL LAP'
+        bannerTicks = 170
+      } else {
+        bannerText = `LAP ${p.lap}`
+        bannerTicks = 90
+      }
+    }
+    if (p.place !== p.previousPlace) {
+      placeWentUp = p.place < p.previousPlace
+      placeFlashTicks = 60
+    }
+    if (bannerTicks > 0) bannerTicks -= ticks
+    if (placeFlashTicks > 0) placeFlashTicks -= ticks
+  }
+
   function stepCamera(): void {
     const p = player()
     camYaw = wrapAngle(camYaw + angleDiff(p.facing, camYaw) * CAMERA.yawStiffness)
     fov += (CAMERA.fovY + (p.boost > 0 ? CAMERA.boostFov : 0) - fov) * 0.08
   }
 
-  function kartBillboard(racer: Racer, time: number): Billboard | null {
-    const { frame, mirror } = directionFrame(racer.facing, camYaw)
+  function kartBillboard(racer: Racer, time: number, viewYaw: number): Billboard | null {
+    const { frame, mirror } = directionFrame(racer.facing, viewYaw)
     let name = FRAME_NAMES[frame]!
     if (racer.spinOut > 0) name = Math.floor(time * 14) % 2 === 0 ? 'spin0' : 'spin1'
     else if (racer.drift.phase === 'hop' || !racer.grounded) name = 'hop'
@@ -259,11 +298,11 @@ async function boot(): Promise<void> {
     }
   }
 
-  function worldBillboards(time: number): Billboard[] {
+  function worldBillboards(time: number, viewYaw: number): Billboard[] {
     const list: Billboard[] = []
     for (const racer of world.racers) {
       effectsFor(racer, time, list)
-      const b = kartBillboard(racer, time)
+      const b = kartBillboard(racer, time, viewYaw)
       if (b) list.push(b)
     }
 
@@ -321,8 +360,22 @@ async function boot(): Promise<void> {
 
     // lap + position
     drawText(quads, font, `LAP ${Math.min(p.lap, definition.laps)}/${definition.laps}`, FRAME_WIDTH - 12, 12, { scale: 2, align: 'right' })
-    drawText(quads, font, ordinal(p.place), 14, FRAME_HEIGHT - 46, { scale: 4 })
+    // Position, flashing green on a gain and red on a loss.
+    const placeTint: [number, number, number] =
+      placeFlashTicks > 0 && Math.floor(time * 12) % 2 === 0
+        ? (placeWentUp ? [0.5, 1, 0.55] : [1, 0.45, 0.4])
+        : [1, 1, 1]
+    drawText(quads, font, ordinal(p.place), 14, FRAME_HEIGHT - 46, { scale: 4, tint: placeTint })
     drawText(quads, font, formatTime(Math.max(0, world.raceTick)), FRAME_WIDTH - 12, 36, { scale: 1.6, align: 'right' })
+    const best = bestLap(p)
+    if (best !== null) {
+      drawText(quads, font, `BEST ${formatTime(best)}`, FRAME_WIDTH - 12, 74, {
+        scale: 1.0, align: 'right', tint: [0.7, 0.9, 0.75],
+      })
+    }
+    drawText(quads, font, `LAP  ${formatTime(Math.max(0, world.raceTick - p.lapStartTick))}`, FRAME_WIDTH - 12, 90, {
+      scale: 1.0, align: 'right', tint: [0.62, 0.66, 0.85],
+    })
 
     // item slot
     const slot = { x: FRAME_WIDTH / 2 - 22, y: 10, width: 44, height: 44 }
@@ -370,7 +423,7 @@ async function boot(): Promise<void> {
       if (draft >= 1) drawText(quads, font, 'SLIPSTREAM', FRAME_WIDTH - 152, FRAME_HEIGHT - 60, { scale: 1.1, tint: [0.6, 1, 1] })
     }
 
-    drawText(quads, font, world.engine.label, FRAME_WIDTH - 12, 56, { scale: 1.2, align: 'right', tint: [0.7, 0.75, 0.95] })
+    drawText(quads, font, world.engine.label, FRAME_WIDTH - 12, 58, { scale: 1.1, align: 'right', tint: [0.7, 0.75, 0.95] })
 
     // Speed lines while boosting: drawn from the edges inward, which reads as
     // motion without obscuring the road you are trying to steer along.
@@ -388,6 +441,19 @@ async function boot(): Promise<void> {
           line, false, [0.85, 0.95, 1],
         )
       }
+    }
+
+    if (bannerTicks > 0 && world.phase === 'racing') {
+      const flash = bannerText === 'FINAL LAP' && Math.floor(time * 8) % 2 === 0
+      drawText(quads, font, bannerText, FRAME_WIDTH / 2, 128, {
+        scale: 3.4, align: 'centre', tint: flash ? [1, 0.5, 0.4] : [1, 0.92, 0.4],
+      })
+    }
+
+    if (lookBehind) {
+      drawText(quads, font, 'LOOKING BACK', FRAME_WIDTH / 2, FRAME_HEIGHT - 46, {
+        scale: 1.3, align: 'centre', tint: [0.75, 0.85, 1],
+      })
     }
 
     // countdown and finish
@@ -421,8 +487,11 @@ async function boot(): Promise<void> {
     const p = player()
     const frame = track.frameAt(p.sHint)
     const up: Vec3 = frame.up
-    const back = v3(-cos(camYaw), 0, -sin(camYaw))
-    const ahead = v3(cos(camYaw), 0, sin(camYaw))
+    // Look behind: the camera swings to the far side and looks back down the
+    // track, which is the only way to see a shell coming.
+    const viewYaw = lookBehind ? wrapAngle(camYaw + 2048) : camYaw
+    const back = v3(-cos(viewYaw), 0, -sin(viewYaw))
+    const ahead = v3(cos(viewYaw), 0, sin(viewYaw))
     const eye = add(add(p.pos, scale(back, CAMERA.trail)), scale(up, CAMERA.height))
     const look = add(add(p.pos, scale(ahead, CAMERA.lookAhead)), scale(up, CAMERA.lookUp))
 
@@ -431,7 +500,7 @@ async function boot(): Promise<void> {
       { eye, target: look, up, fovY: fov },
       { width: FRAME_WIDTH, height: FRAME_HEIGHT },
       time / 1000,
-      worldBillboards(time / 1000),
+      worldBillboards(time / 1000, viewYaw),
     )
     drawHud(time / 1000)
   }
@@ -673,7 +742,12 @@ async function boot(): Promise<void> {
     }
 
     if (e.code === 'KeyR') restart()
+    if (e.code === 'KeyC') lookBehind = true
     if (e.code === 'Escape') mode = 'course'
+  })
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyC') lookBehind = false
   })
 
   function tick(now: number): void {
@@ -686,6 +760,7 @@ async function boot(): Promise<void> {
         advanceRace(world, input, track)
         stepCamera()
       }
+      updateAnnouncements(ticks)
       audio?.update(world, player(), true)
 
       // Let the finish flash on screen before cutting to the results.
@@ -762,12 +837,13 @@ async function boot(): Promise<void> {
           const input = { ...aiInput(p, ai, track, world.rng), ...overrides }
           advanceRace(world, input, track)
           stepCamera()
+          updateAnnouncements(1)
         }
         render(performance.now() - startedAt)
       },
       step: (n: number, input: Partial<InputSnapshot> = {}) => {
         const snapshot = { steer: 0, accel: false, brake: false, hop: false, item: false, ...input } as InputSnapshot
-        for (let i = 0; i < n; i++) { advanceRace(world, snapshot, track); stepCamera() }
+        for (let i = 0; i < n; i++) { advanceRace(world, snapshot, track); stepCamera(); updateAnnouncements(1) }
         render(performance.now() - startedAt)
       },
       snapshot: (scaleDown = 1, quality = 0.72): string => {
