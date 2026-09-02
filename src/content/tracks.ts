@@ -2,6 +2,7 @@ import type { ControlPoint } from '../sim/spline'
 import { measureCircuit } from './track-builder'
 import { PathBuilder } from './path-builder'
 import { v3 } from '../sim/vec'
+import type { TrackFeature } from '../sim/features'
 
 /** Everything the shaders need to make one track look unlike the others. */
 export type TrackTheme = {
@@ -28,12 +29,40 @@ export type TrackTheme = {
   shoulderWidth: number
 }
 
+/** Where a feature sits, as a fraction of the lap: the lap length is not known
+ *  until the spline is built, so placement is authored relative to it. */
+export type FeatureSpec = { kind: TrackFeature['kind']; at: number; length: number; spread?: number }
+
 export type TrackDefinition = {
   id: string
   name: string
   laps: number
   controlPoints: ControlPoint[]
+  features: FeatureSpec[]
   theme: TrackTheme
+}
+
+export function resolveFeatures(specs: FeatureSpec[], trackLength: number): TrackFeature[] {
+  return specs.map((f) => ({
+    kind: f.kind,
+    s: ((f.at % 1) + 1) % 1 * trackLength,
+    length: f.length,
+    spread: f.spread,
+  }))
+}
+
+/**
+ * A ramp with the glide stretch it launches you across.
+ *
+ * The glide starts AT the ramp, not after it. Placed to begin where the ramp
+ * ends, a kart is already falling by the time it reaches the glide zone and the
+ * glider never opens.
+ */
+function jump(at: number, glideLength = 320): FeatureSpec[] {
+  return [
+    { kind: 'ramp', at, length: 34 },
+    { kind: 'glide', at, length: glideLength },
+  ]
 }
 
 /**
@@ -116,6 +145,12 @@ const RAINBOW_ROAD: TrackDefinition = {
   name: 'RAINBOW ROAD',
   laps: 3,
   controlPoints: circuit('rainbow-road'),
+  features: [
+    { kind: 'boost', at: 0.06, length: 70 },
+    { kind: 'boost', at: 0.33, length: 60 },
+    ...jump(0.62, 300),
+    { kind: 'boost', at: 0.86, length: 70 },
+  ],
   theme: {
     roadHue: [0.88, 0.14],
     roadSaturation: 0.66,
@@ -142,6 +177,12 @@ const SUNSET_COAST: TrackDefinition = {
   name: 'SUNSET COAST',
   laps: 3,
   controlPoints: circuit('sunset-coast'),
+  features: [
+    { kind: 'boost', at: 0.08, length: 90 },
+    { kind: 'boost', at: 0.30, length: 90 },
+    ...jump(0.55, 360),
+    { kind: 'boost', at: 0.78, length: 80 },
+  ],
   theme: {
     roadHue: [0.06, 0.02],
     roadSaturation: 0.18,
@@ -168,6 +209,12 @@ const FROST_PEAKS: TrackDefinition = {
   name: 'FROST PEAKS',
   laps: 3,
   controlPoints: circuit('frost-peaks'),
+  features: [
+    { kind: 'boost', at: 0.12, length: 60 },
+    ...jump(0.38, 260),
+    { kind: 'boost', at: 0.66, length: 60 },
+    { kind: 'boost', at: 0.88, length: 60 },
+  ],
   theme: {
     roadHue: [0.55, 0.62],
     roadSaturation: 0.24,
@@ -194,6 +241,12 @@ const NEON_GRID: TrackDefinition = {
   name: 'NEON GRID',
   laps: 3,
   controlPoints: circuit('neon-grid'),
+  features: [
+    { kind: 'boost', at: 0.10, length: 60 },
+    { kind: 'boost', at: 0.42, length: 55 },
+    ...jump(0.70, 240),
+    { kind: 'boost', at: 0.92, length: 55 },
+  ],
   theme: {
     roadHue: [0.78, 0.5],
     roadSaturation: 0.5,

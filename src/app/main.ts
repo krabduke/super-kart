@@ -1,5 +1,5 @@
 import { TrackModel } from '../sim/track3d'
-import { TRACKS, type TrackDefinition } from '../content/tracks'
+import { TRACKS, resolveFeatures, type TrackDefinition } from '../content/tracks'
 import { advanceRace, createRace, COUNTDOWN_TICKS, ENGINE_CLASSES, type EngineClass, type Racer, type World } from '../sim/race'
 import { aiInput, createAi } from '../sim/ai'
 import { ITEM_RULES } from '../sim/items'
@@ -102,7 +102,10 @@ async function boot(): Promise<void> {
   // Everything below is rebuilt when the track changes: the mesh, the sky
   // theme and the minimap are all derived from the track definition.
   let definition: TrackDefinition = TRACKS[0]!
-  let track = new TrackModel(definition.controlPoints, definition.theme.shoulderWidth)
+  let track = (() => {
+    const measured = new TrackModel(definition.controlPoints, definition.theme.shoulderWidth)
+    return new TrackModel(definition.controlPoints, definition.theme.shoulderWidth, resolveFeatures(definition.features, measured.length))
+  })()
   let scene = new SceneRenderer(gl, track, definition.theme)
   let minimap = buildMinimap(track)
   let mapTexture = createTexture(gl, minimap.canvas)
@@ -138,7 +141,10 @@ async function boot(): Promise<void> {
   function useTrack(def: TrackDefinition): void {
     definition = def
     audio?.setTrack(def.id)
-    track = new TrackModel(def.controlPoints, def.theme.shoulderWidth)
+    // Two passes: the lap length is not known until the spline exists, and
+    // features are authored as a fraction of the lap.
+    const measured = new TrackModel(def.controlPoints, def.theme.shoulderWidth)
+    track = new TrackModel(def.controlPoints, def.theme.shoulderWidth, resolveFeatures(def.features, measured.length))
     scene = new SceneRenderer(gl, track, def.theme)
     minimap = buildMinimap(track)
     mapTexture = createTexture(gl, minimap.canvas)

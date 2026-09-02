@@ -180,3 +180,85 @@ describe('engine classes', () => {
   }, 40000)
 
 })
+
+describe('track features', () => {
+  const withFeature = (kind: 'boost' | 'ramp', at = 200) =>
+    new TrackModel(RAINBOW_ROAD_POINTS, 24, [{ kind, s: at, length: 60 }])
+
+  it('a dash pad boosts a kart that drives over it', () => {
+    const t = withFeature('boost')
+    const k = createKart3(t, 190, 0, 'nova')
+    k.speed = 1.0
+    for (let i = 0; i < 30 && k.boost === 0; i++) stepKart3(k, input({ accel: true }), t)
+    expect(k.boost).toBeGreaterThan(0)
+  })
+
+  it('a dash pad does nothing to a kart that misses it', () => {
+    const t = withFeature('boost', 2000)
+    const k = createKart3(t, 190, 0, 'nova')
+    k.speed = 1.0
+    for (let i = 0; i < 30; i++) stepKart3(k, input({ accel: true }), t)
+    expect(k.boost).toBe(0)
+  })
+
+  it('a ramp launches a kart off the road', () => {
+    const t = withFeature('ramp')
+    const k = createKart3(t, 190, 0, 'nova')
+    k.speed = 1.2
+    let flew = false
+    for (let i = 0; i < 40; i++) {
+      stepKart3(k, input({ accel: true }), t)
+      if (!k.grounded) flew = true
+    }
+    expect(flew).toBe(true)
+  })
+
+  it('a ramp arms the glider, and a plain jump does not', () => {
+    const ramped = withFeature('ramp')
+    const a = createKart3(ramped, 190, 0, 'nova')
+    a.speed = 1.2
+    for (let i = 0; i < 20; i++) stepKart3(a, input({ accel: true }), ramped)
+    expect(a.glideTicks).toBeGreaterThan(0)
+
+    const plain = new TrackModel(RAINBOW_ROAD_POINTS, 24, [])
+    const b = createKart3(plain, 190, 0, 'nova')
+    b.speed = 1.2
+    b.grounded = false
+    b.vertical = 2
+    for (let i = 0; i < 20; i++) stepKart3(b, input({ accel: true }), plain)
+    expect(b.glideTicks).toBe(0)
+  })
+
+  it('gliding falls more slowly than a plain jump', () => {
+    const glided = new TrackModel(RAINBOW_ROAD_POINTS, 24, [
+      { kind: 'ramp', s: 200, length: 60 },
+      { kind: 'glide', s: 200, length: 600 },
+    ])
+    const plain = new TrackModel(RAINBOW_ROAD_POINTS, 24, [{ kind: 'ramp', s: 200, length: 60 }])
+
+    const air = (t: TrackModel) => {
+      const k = createKart3(t, 190, 0, 'nova')
+      k.speed = 1.3
+      let ticks = 0
+      for (let i = 0; i < 400; i++) {
+        stepKart3(k, input({ accel: true }), t)
+        if (!k.grounded) ticks++
+      }
+      return ticks
+    }
+    expect(air(glided)).toBeGreaterThan(air(plain))
+  })
+
+  it('the shoulder slows a kart without dropping it off the track', () => {
+    const t = new TrackModel(RAINBOW_ROAD_POINTS, 24, [])
+    const halfWidth = t.frameAt(200).halfWidth
+    const onVerge = createKart3(t, 200, halfWidth + 10, 'nova')
+    const onRoad = createKart3(t, 200, 0, 'nova')
+    for (let i = 0; i < 300; i++) {
+      stepKart3(onVerge, input({ accel: true }), t)
+      stepKart3(onRoad, input({ accel: true }), t)
+    }
+    expect(onVerge.respawn.active).toBe(false)
+    expect(onVerge.speed).toBeLessThan(onRoad.speed * 0.85)
+  })
+})

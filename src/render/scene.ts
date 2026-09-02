@@ -2,6 +2,7 @@ import { compileProgram } from './gl'
 import { multiply, perspective, lookAt, type Mat4 } from './mat4'
 import { buildTrackMesh, FLOATS_PER_VERTEX } from './track-mesh'
 import { SKY_VERT, SKY_FRAG, TRACK_VERT, TRACK_FRAG, SPRITE_VERT, SPRITE_FRAG } from './shaders'
+import { buildFeatureStrip, STRIP_WIDTH } from '../sim/features'
 import type { TrackModel } from '../sim/track3d'
 import type { TrackTheme } from '../content/tracks'
 import { add, cross, normalise, scale, sub, type Vec3 } from '../sim/vec'
@@ -36,6 +37,7 @@ export class SceneRenderer {
   private readonly spriteVao: WebGLVertexArrayObject
   private readonly spriteBuffer: WebGLBuffer
   private readonly indexCount: number
+  private readonly featureStrip: WebGLTexture
   private readonly u: Record<string, Record<string, WebGLUniformLocation | null>> = {}
 
   constructor(
@@ -54,7 +56,7 @@ export class SceneRenderer {
     this.u.track = this.locations(this.trackProgram, [
       'uViewProj', 'uEye', 'uTime', 'uFogStart', 'uFogEnd', 'uFogColor', 'uStartLineS', 'uTrackLength',
       'uRoadHue', 'uRoadSat', 'uRoadVal', 'uRoadStyle', 'uTileSize', 'uEdgeColour', 'uRailColour', 'uRailStyle',
-      'uShoulderColour',
+      'uShoulderColour', 'uFeatures',
     ])
     this.u.sprite = this.locations(this.spriteProgram, ['uViewProj', 'uTex', 'uTint'])
 
@@ -84,6 +86,19 @@ export class SceneRenderer {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
     })
+
+    // Feature strip: one row of texels indexed by arc length.
+    const strip = gl.createTexture()
+    if (!strip) throw new Error('scene: could not create the feature strip texture')
+    gl.bindTexture(gl.TEXTURE_2D, strip)
+    gl.texImage2D(
+      gl.TEXTURE_2D, 0, gl.RGBA, STRIP_WIDTH, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+      buildFeatureStrip(track.features, track.length),
+    )
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    this.featureStrip = strip
 
     // --- sprites: rebuilt every frame, so few of them it is not worth batching ---
     const sb = gl.createBuffer()
@@ -165,6 +180,9 @@ export class SceneRenderer {
     gl.uniform3f(this.u.track!.uRailColour!, theme.railColour[0], theme.railColour[1], theme.railColour[2])
     gl.uniform1f(this.u.track!.uRailStyle!, theme.railStyle)
     gl.uniform3f(this.u.track!.uShoulderColour!, theme.shoulderColour[0], theme.shoulderColour[1], theme.shoulderColour[2])
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.featureStrip)
+    gl.uniform1i(this.u.track!.uFeatures!, 0)
     gl.uniform1f(this.u.track!.uStartLineS!, 0)
     gl.uniform1f(this.u.track!.uTrackLength!, this.track.length)
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0)

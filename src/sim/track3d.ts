@@ -1,4 +1,5 @@
 import { Spline, type ControlPoint } from './spline'
+import { featureAt, type FeatureKind, type TrackFeature } from './features'
 import { add, cross, dot, normalise, rotateAbout, scale, sub, v3, type Vec3 } from './vec'
 
 export type TrackFrame = {
@@ -48,8 +49,11 @@ export class TrackModel {
   /** Frames precomputed at FRAME_STEP intervals; frameAt() interpolates these. */
   private readonly table: TrackFrame[]
 
-  constructor(controlPoints: ControlPoint[], shoulderWidth = 24) {
+  readonly features: TrackFeature[]
+
+  constructor(controlPoints: ControlPoint[], shoulderWidth = 24, features: TrackFeature[] = []) {
     this.shoulderWidth = shoulderWidth
+    this.features = features
     this.spline = new Spline(controlPoints)
 
     // Precomputing the frames does two jobs. It takes the spline evaluation and
@@ -143,6 +147,11 @@ export class TrackModel {
       onRoad: zone !== 'void',
       zone,
     }
+  }
+
+  /** The dash pad, ramp or glide stretch at an arc length, if any. */
+  featureAt(s: number, kind?: FeatureKind): TrackFeature | null {
+    return featureAt(this.features, s, this.length, kind)
   }
 
   /** A point on the road: `lateral` across, `height` above the surface. */

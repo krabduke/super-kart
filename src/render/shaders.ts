@@ -115,6 +115,7 @@ uniform vec3  uEdgeColour;
 uniform vec3  uRailColour;
 uniform float uRailStyle;   // 0 = star fence, 1 = solid barrier
 uniform vec3  uShoulderColour;
+uniform sampler2D uFeatures;   // 1D strip: r = kind, g = progress, b = spread
 
 out vec4 outColor;
 
@@ -148,6 +149,27 @@ vec3 roadColour() {
   // Bright lip along each edge, which is what sells the road as luminous.
   float edge = smoothstep(0.80, 0.99, abs(vAcross));
   base = mix(base, uEdgeColour, edge * 0.85);
+
+  // Dash pads, ramps and glide markings, read from the feature strip. A strip
+  // rather than a uniform array, so a course may have as many as it likes.
+  vec4 feature = texture(uFeatures, vec2(fract(vAlong / uTrackLength), 0.5));
+  float kind = feature.r * 255.0;
+  float spread = max(feature.b, 0.15);
+
+  if (kind > 30.0 && kind < 90.0 && abs(vAcross) < spread) {
+    // Dash pad: chevrons pointing the way you are going, scrolling forward.
+    float chev = fract((vAlong - uTime * 90.0) / 16.0);
+    float arrow = step(abs(vAcross) * 0.75 + 0.18, chev) * step(chev, abs(vAcross) * 0.75 + 0.52);
+    base = mix(vec3(0.10, 0.55, 0.95), vec3(0.75, 1.0, 1.0), arrow);
+  } else if (kind > 90.0 && kind < 150.0) {
+    // Ramp: hazard stripes, which is the universal sign for "this launches you".
+    float stripe = step(0.5, fract((vAlong + abs(vAcross) * 14.0) / 13.0));
+    base = mix(vec3(0.10, 0.09, 0.12), vec3(1.0, 0.82, 0.15), stripe);
+  } else if (kind > 150.0 && abs(vAcross) < 0.94) {
+    // Glide stretch: a faint runway edge, so the landing is readable in the air.
+    float edge = smoothstep(0.72, 0.9, abs(vAcross));
+    base = mix(base, vec3(0.6, 0.95, 1.0), edge * 0.45);
+  }
 
   // Start/finish chequer.
   float ds = abs(mod(vAlong - uStartLineS + uTrackLength * 1.5, uTrackLength) - uTrackLength * 0.5);
