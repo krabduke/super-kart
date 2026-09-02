@@ -54,6 +54,7 @@ export class SceneRenderer {
     this.u.track = this.locations(this.trackProgram, [
       'uViewProj', 'uEye', 'uTime', 'uFogStart', 'uFogEnd', 'uFogColor', 'uStartLineS', 'uTrackLength',
       'uRoadHue', 'uRoadSat', 'uRoadVal', 'uRoadStyle', 'uTileSize', 'uEdgeColour', 'uRailColour', 'uRailStyle',
+      'uShoulderColour',
     ])
     this.u.sprite = this.locations(this.spriteProgram, ['uViewProj', 'uTex', 'uTint'])
 
@@ -163,6 +164,7 @@ export class SceneRenderer {
     gl.uniform3f(this.u.track!.uEdgeColour!, theme.edgeColour[0], theme.edgeColour[1], theme.edgeColour[2])
     gl.uniform3f(this.u.track!.uRailColour!, theme.railColour[0], theme.railColour[1], theme.railColour[2])
     gl.uniform1f(this.u.track!.uRailStyle!, theme.railStyle)
+    gl.uniform3f(this.u.track!.uShoulderColour!, theme.shoulderColour[0], theme.shoulderColour[1], theme.shoulderColour[2])
     gl.uniform1f(this.u.track!.uStartLineS!, 0)
     gl.uniform1f(this.u.track!.uTrackLength!, this.track.length)
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0)

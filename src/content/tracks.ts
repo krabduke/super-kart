@@ -23,6 +23,9 @@ export type TrackTheme = {
   fog: [number, number, number]
   fogStart: number
   fogEnd: number
+  /** the verge beyond the road edge */
+  shoulderColour: [number, number, number]
+  shoulderWidth: number
 }
 
 export type TrackDefinition = {
@@ -129,6 +132,8 @@ const RAINBOW_ROAD: TrackDefinition = {
     fog: [0.03, 0.02, 0.1],
     fogStart: 900,
     fogEnd: 2600,
+    shoulderColour: [0.30, 0.16, 0.46],
+    shoulderWidth: 22,
   },
 }
 
@@ -153,6 +158,8 @@ const SUNSET_COAST: TrackDefinition = {
     fog: [0.62, 0.34, 0.26],
     fogStart: 1100,
     fogEnd: 3000,
+    shoulderColour: [0.52, 0.40, 0.24],
+    shoulderWidth: 30,
   },
 }
 
@@ -177,6 +184,8 @@ const FROST_PEAKS: TrackDefinition = {
     fog: [0.55, 0.68, 0.82],
     fogStart: 800,
     fogEnd: 2300,
+    shoulderColour: [0.62, 0.70, 0.80],
+    shoulderWidth: 24,
   },
 }
 
@@ -201,6 +210,8 @@ const NEON_GRID: TrackDefinition = {
     fog: [0.06, 0.01, 0.12],
     fogStart: 700,
     fogEnd: 2100,
+    shoulderColour: [0.14, 0.10, 0.26],
+    shoulderWidth: 20,
   },
 }
 

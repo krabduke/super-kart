@@ -41,6 +41,8 @@ export type Kart3 = DriftSubject & {
   trickArmed: boolean
   /** ticks spent tucked in behind another kart */
   draftCharge: number
+  /** on the verge: slower and looser, but still on the track */
+  onShoulder: boolean
   /** last known arc length — the search hint that makes overpasses work */
   sHint: number
   /** total distance travelled along the track, for lap counting */
@@ -66,6 +68,7 @@ export function createKart3(track: TrackModel, s: number, lateral: number, chara
     airTicks: 0,
     trickArmed: false,
     draftCharge: 0,
+    onShoulder: false,
     drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false, tier: 0 },
     respawn: { active: false, timer: 0 },
     sHint: s,
@@ -113,7 +116,7 @@ export function stepKart3(
   }
 
   // --- longitudinal ---
-  const maxSpeed = TUNING.maxSpeed * speedMul * kart.stats.topSpeed
+  const maxSpeed = TUNING.maxSpeed * speedMul * kart.stats.topSpeed * (kart.onShoulder ? TUNING.shoulderSpeedMul : 1)
   if (input.brake) {
     kart.speed = Math.max(0, kart.speed + TUNING.brakeAccel)
   } else if (input.accel) {
@@ -132,7 +135,8 @@ export function stepKart3(
   if (input.steer !== 0 && kart.speed > 0) {
     // Steering in mid-air is weaker, so a jump is a commitment.
     const airFactor = kart.grounded ? 1 : 0.35
-    const rate = steerRateAt(kart.speed) * kart.stats.handling
+    const grip = kart.onShoulder ? TUNING.shoulderGrip : 1
+    const rate = steerRateAt(kart.speed) * kart.stats.handling * grip
     kart.facing = wrapAngle(kart.facing + input.steer * rate * kart.steerAuthority * airFactor)
   }
   if (kart.drift.phase === 'grounded' || kart.drift.phase === 'boost') kart.heading = kart.facing
@@ -140,6 +144,7 @@ export function stepKart3(
   // --- move along the surface ---
   const query = track.query(kart.pos, kart.sHint)
   kart.sHint = query.s
+  const onShoulder = query.zone === 'shoulder' && kart.grounded
 
   let forward = v3(cos(kart.heading), 0, sin(kart.heading))
   if (kart.grounded) {
@@ -175,10 +180,9 @@ export function stepKart3(
 
   kart.hopHeight = Math.max(0, after.altitude)
   kart.progress = after.s
+  kart.onShoulder = after.zone === 'shoulder'
 
-  if (Math.abs(after.lateral) > after.frame.halfWidth + PHYSICS.edgeMargin) {
-    beginRespawn3(kart)
-  }
+  if (after.zone === 'void') beginRespawn3(kart)
 
   if (kart.boost > 0) {
     kart.boost = Math.max(0, kart.boost - TUNING.ultraBoostImpulse / kart.boostDecay)

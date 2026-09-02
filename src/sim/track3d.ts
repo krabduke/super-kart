@@ -15,6 +15,9 @@ export type TrackFrame = {
   halfWidth: number
 }
 
+/** road: full grip. shoulder: the verge — slow, but survivable. void: a fall. */
+export type SurfaceZone = 'road' | 'shoulder' | 'void'
+
 export type SurfaceQuery = {
   s: number
   /** signed distance from the centreline along `right` */
@@ -25,6 +28,7 @@ export type SurfaceQuery = {
   altitude: number
   frame: TrackFrame
   onRoad: boolean
+  zone: SurfaceZone
 }
 
 const WORLD_UP = v3(0, 1, 0)
@@ -33,10 +37,19 @@ const FRAME_STEP = 2
 
 export class TrackModel {
   readonly spline: Spline
+  /**
+   * Width of the verge beyond the road edge.
+   *
+   * Without it the only thing off the road is a fall, which makes every small
+   * mistake terminal. A shoulder is what lets a bad line cost you a second
+   * rather than the race.
+   */
+  readonly shoulderWidth: number
   /** Frames precomputed at FRAME_STEP intervals; frameAt() interpolates these. */
   private readonly table: TrackFrame[]
 
-  constructor(controlPoints: ControlPoint[]) {
+  constructor(controlPoints: ControlPoint[], shoulderWidth = 24) {
+    this.shoulderWidth = shoulderWidth
     this.spline = new Spline(controlPoints)
 
     // Precomputing the frames does two jobs. It takes the spline evaluation and
@@ -115,13 +128,20 @@ export class TrackModel {
     const offset = sub(pos, frame.pos)
     const lateral = dot(offset, frame.right)
     const surface = add(frame.pos, scale(frame.right, lateral))
+    const across = Math.abs(lateral)
+    const zone: SurfaceZone =
+      across <= frame.halfWidth ? 'road'
+      : across <= frame.halfWidth + this.shoulderWidth ? 'shoulder'
+      : 'void'
+
     return {
       s,
       lateral,
       surface,
       altitude: dot(sub(pos, surface), frame.up),
       frame,
-      onRoad: Math.abs(lateral) <= frame.halfWidth,
+      onRoad: zone !== 'void',
+      zone,
     }
   }
 

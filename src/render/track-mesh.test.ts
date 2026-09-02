@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildTrackMesh, FLOATS_PER_VERTEX, KIND_ROAD, KIND_RAIL_BASE, KIND_RAIL_TOP, RAIL_HEIGHT } from './track-mesh'
+import { buildTrackMesh, FLOATS_PER_VERTEX, KIND_ROAD, KIND_RAIL_BASE, KIND_RAIL_TOP, KIND_SHOULDER, RAIL_HEIGHT } from './track-mesh'
 import { TrackModel } from '../sim/track3d'
 import { RAINBOW_ROAD } from '../content/rainbow-road'
 
@@ -37,22 +37,37 @@ describe('track mesh', () => {
     }
   })
 
+  // One ring is: 5 road vertices, 2 verge vertices, then 2 rail vertices a side.
+  const PER_RING = 11
+
   it('spans the full width of the road, edge to edge', () => {
-    const across = new Set<number>()
-    for (let i = 0; i < 9; i++) across.add(vertexAt(i).across)
-    expect(Math.min(...across)).toBe(-1)
-    expect(Math.max(...across)).toBe(1)
+    const road: number[] = []
+    for (let i = 0; i <= 4; i++) road.push(vertexAt(i).across)
+    expect(Math.min(...road)).toBe(-1)
+    expect(Math.max(...road)).toBe(1)
+  })
+
+  it('extends a verge beyond each road edge', () => {
+    const left = vertexAt(5)
+    const right = vertexAt(6)
+    expect(left.kind).toBe(KIND_SHOULDER)
+    expect(right.kind).toBe(KIND_SHOULDER)
+    // Further from the centreline than the road edge, on both sides.
+    expect(Math.abs(left.across)).toBeGreaterThan(1)
+    expect(Math.sign(left.across)).toBe(-Math.sign(right.across))
+    const edge = vertexAt(0).pos
+    const verge = left.pos
+    expect(Math.hypot(verge.x - edge.x, verge.y - edge.y, verge.z - edge.z))
+      .toBeGreaterThan(track.shoulderWidth * 0.8)
   })
 
   it('carries arc length so the shader can pattern along the track', () => {
-    const a = vertexAt(0).along
-    const b = vertexAt(9).along // first vertex of the second ring
-    expect(b).toBeGreaterThan(a)
+    expect(vertexAt(PER_RING).along).toBeGreaterThan(vertexAt(0).along)
   })
 
   it('builds rails that stand up off the road surface', () => {
-    const railBase = vertexAt(5)
-    const railTop = vertexAt(6)
+    const railBase = vertexAt(7)
+    const railTop = vertexAt(8)
     expect(railBase.kind).toBe(KIND_RAIL_BASE)
     expect(railTop.kind).toBe(KIND_RAIL_TOP)
     // Tied to the constant, not a literal: banking tilts the rail, so it rises

@@ -4,6 +4,7 @@ import { add, scale } from '../sim/vec'
 export const KIND_ROAD = 0
 export const KIND_RAIL_BASE = 1
 export const KIND_RAIL_TOP = 2
+export const KIND_SHOULDER = 3
 
 // Shorter than the first attempt: at 26 the nearest stars filled a third of the
 // screen and buried the track behind them.
@@ -29,7 +30,8 @@ export type TrackMesh = {
  */
 export function buildTrackMesh(track: TrackModel, ringStep = 4, columns = 4): TrackMesh {
   const rings = Math.max(8, Math.round(track.length / ringStep))
-  const perRing = columns + 1 + 4 // road columns, plus 2 verts per rail
+  // road columns, one verge vertex each side, then two rail vertices each side
+  const perRing = columns + 1 + 2 + 4
   const vertices = new Float32Array(rings * perRing * FLOATS_PER_VERTEX)
   const indices: number[] = []
 
@@ -55,9 +57,15 @@ export function buildTrackMesh(track: TrackModel, ringStep = 4, columns = 4): Tr
       push(p.x, p.y, p.z, f.up.x, f.up.y, f.up.z, across, s, KIND_ROAD)
     }
 
-    // rails: a vertical strip just outside each edge, leaning outward slightly
+    // verge: a flat strip continuing outward from each road edge
     for (const side of [-1, 1]) {
-      const base = add(f.pos, scale(f.right, side * f.halfWidth))
+      const edge = add(f.pos, scale(f.right, side * (f.halfWidth + track.shoulderWidth)))
+      push(edge.x, edge.y, edge.z, f.up.x, f.up.y, f.up.z, side * 1.6, s, KIND_SHOULDER)
+    }
+
+    // rails: a vertical strip just outside the verge, leaning outward slightly
+    for (const side of [-1, 1]) {
+      const base = add(f.pos, scale(f.right, side * (f.halfWidth + track.shoulderWidth)))
       const top = add(add(base, scale(f.up, RAIL_HEIGHT)), scale(f.right, side * RAIL_OUTWARD))
       const n = scale(f.right, side)
       // kind interpolates 1 -> 2 up the quad, so the fragment shader gets a
@@ -75,8 +83,15 @@ export function buildTrackMesh(track: TrackModel, ringStep = 4, columns = 4): Tr
     for (let c = 0; c < columns; c++) {
       indices.push(a + c, a + c + 1, b + c, a + c + 1, b + c + 1, b + c)
     }
-    // rail quads: [columns+1, columns+2] is the left pair, [+3, +4] the right
-    for (const o of [columns + 1, columns + 3]) {
+
+    // verge strips: left edge out to its verge vertex, and the same on the right
+    const vergeL = columns + 1
+    const vergeR = columns + 2
+    indices.push(a + vergeL, a + 0, b + vergeL, a + 0, b + 0, b + vergeL)
+    indices.push(a + columns, a + vergeR, b + columns, a + vergeR, b + vergeR, b + columns)
+
+    // rail quads: [columns+3, +4] is the left pair, [+5, +6] the right
+    for (const o of [columns + 3, columns + 5]) {
       indices.push(a + o, a + o + 1, b + o, a + o + 1, b + o + 1, b + o)
     }
   }

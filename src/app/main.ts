@@ -102,7 +102,7 @@ async function boot(): Promise<void> {
   // Everything below is rebuilt when the track changes: the mesh, the sky
   // theme and the minimap are all derived from the track definition.
   let definition: TrackDefinition = TRACKS[0]!
-  let track = new TrackModel(definition.controlPoints)
+  let track = new TrackModel(definition.controlPoints, definition.theme.shoulderWidth)
   let scene = new SceneRenderer(gl, track, definition.theme)
   let minimap = buildMinimap(track)
   let mapTexture = createTexture(gl, minimap.canvas)
@@ -138,7 +138,7 @@ async function boot(): Promise<void> {
   function useTrack(def: TrackDefinition): void {
     definition = def
     audio?.setTrack(def.id)
-    track = new TrackModel(def.controlPoints)
+    track = new TrackModel(def.controlPoints, def.theme.shoulderWidth)
     scene = new SceneRenderer(gl, track, def.theme)
     minimap = buildMinimap(track)
     mapTexture = createTexture(gl, minimap.canvas)
@@ -146,7 +146,7 @@ async function boot(): Promise<void> {
   }
 
   const previewTextures = TRACKS.map((t) =>
-    createTexture(gl, buildMinimap(new TrackModel(t.controlPoints), 192).canvas),
+    createTexture(gl, buildMinimap(new TrackModel(t.controlPoints, t.theme.shoulderWidth), 192).canvas),
   )
 
   const devices = new InputDevices()

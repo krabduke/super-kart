@@ -114,6 +114,7 @@ uniform float uTileSize;
 uniform vec3  uEdgeColour;
 uniform vec3  uRailColour;
 uniform float uRailStyle;   // 0 = star fence, 1 = solid barrier
+uniform vec3  uShoulderColour;
 
 out vec4 outColor;
 
@@ -181,7 +182,15 @@ vec3 railColour(out float keep) {
 
 void main() {
   vec3 colour;
-  if (vKind < 0.5) {
+  if (vKind > 2.5) {
+    // The verge. Ribbed across its width so it reads as rough at speed, which
+    // is the only warning you get before it starts costing you time.
+    float rib = step(0.5, fract(vAlong / 9.0));
+    float toEdge = clamp((abs(vAcross) - 1.0) / 0.6, 0.0, 1.0);
+    colour = uShoulderColour * mix(0.82, 1.0, rib) * mix(1.0, 0.72, toEdge);
+    float lambert = 0.72 + 0.28 * clamp(vNormal.y, 0.0, 1.0);
+    colour *= lambert;
+  } else if (vKind < 0.5) {
     colour = roadColour();
     // A soft top light so banking and hills are readable as shape.
     float lambert = 0.72 + 0.28 * clamp(vNormal.y, 0.0, 1.0);

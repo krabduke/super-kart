@@ -50,6 +50,8 @@ export const TUNING = {
   respawnHoldTicks: 54,
 
   offRoadSpeedMul: 0.55,
+  shoulderSpeedMul: 0.56,
+  shoulderGrip: 0.72,
   boostPanelImpulse: 0.35,
 
   coinCap: 10,
