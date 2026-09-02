@@ -4,10 +4,25 @@ import { aiInput, createAi, rubberBand, type AiState } from './ai'
 import { seedRng, type RngState } from './rng'
 import { NEUTRAL_INPUT, type InputSnapshot } from './world'
 import { add, scale, sub, v3 } from './vec'
+import { cos, sin } from './trig'
 import { TUNING } from './tuning'
 import { buildPickups, stepItems, useItem, type ItemKind, type Pickup, type Projectile } from './items'
 
 export type RacePhase = 'countdown' | 'racing' | 'finished'
+
+/**
+ * Engine classes, as every Mario Kart has had. They change the whole character
+ * of a course: 150cc turns a comfortable sweeper into a corner you have to
+ * respect, and 200cc means braking finally matters.
+ */
+export const ENGINE_CLASSES = [
+  { cc: 50, label: '50CC', speed: 0.78, aiSkill: 0.6 },
+  { cc: 100, label: '100CC', speed: 0.9, aiSkill: 0.75 },
+  { cc: 150, label: '150CC', speed: 1.0, aiSkill: 0.88 },
+  { cc: 200, label: '200CC', speed: 1.18, aiSkill: 0.96 },
+] as const
+
+export type EngineClass = (typeof ENGINE_CLASSES)[number]
 
 export const COUNTDOWN_TICKS = 210
 /** Holding the throttle inside this window before GO earns a rocket start. */
@@ -46,6 +61,7 @@ export type World = {
   phase: RacePhase
   countdown: number
   totalLaps: number
+  engine: EngineClass
   racers: Racer[]
   boxes: Pickup[]
   coins: Pickup[]
@@ -71,8 +87,9 @@ export function createRace(
   seed: number,
   characterIds: string[],
   totalLaps = 3,
-  difficulty = 0.85,
+  engine: EngineClass = ENGINE_CLASSES[2],
 ): World {
+  const difficulty = engine.aiSkill
   const rng = seedRng(seed)
   const racers: Racer[] = characterIds.map((characterId, index) => {
     const { s, lateral } = gridPosition(index, track)
@@ -107,6 +124,7 @@ export function createRace(
     phase: 'countdown',
     countdown: COUNTDOWN_TICKS,
     totalLaps,
+    engine,
     racers,
     boxes,
     coins,
@@ -143,6 +161,58 @@ export function updatePlaces(racers: Racer[]): void {
   order.forEach((racer, i) => {
     racer.place = i + 1
   })
+}
+
+/**
+ * Slipstream: tucking into the hole another kart punches in the air.
+ *
+ * Without it, a kart that falls behind on a straight can never come back on
+ * one, and every modern Mario Kart gives you that route. It has to be directional
+ * — sitting beside someone is not drafting — so it requires being BEHIND them
+ * and pointing the same way.
+ */
+export function stepSlipstream(racers: Racer[]): void {
+  for (const racer of racers) {
+    if (racer.respawn.active || racer.spinOut > 0) {
+      racer.draftCharge = 0
+      continue
+    }
+
+    const forwardX = cos(racer.heading)
+    const forwardZ = sin(racer.heading)
+    let drafting = false
+
+    for (const other of racers) {
+      if (other.index === racer.index || other.respawn.active) continue
+      const dx = other.pos.x - racer.pos.x
+      const dz = other.pos.z - racer.pos.z
+      const distance = Math.hypot(dx, dz)
+      if (distance < 6 || distance > TUNING.draftRange) continue
+
+      // Ahead of us, and we are pointing at them.
+      const ahead = (dx * forwardX + dz * forwardZ) / distance
+      if (ahead < TUNING.draftAngle) continue
+
+      // Facing the same way, so this is a tow rather than a head-on pass.
+      const aligned = cos(racer.heading) * cos(other.heading) + sin(racer.heading) * sin(other.heading)
+      if (aligned < 0.55) continue
+
+      drafting = true
+      break
+    }
+
+    if (!drafting) {
+      racer.draftCharge = Math.max(0, racer.draftCharge - 2)
+      continue
+    }
+
+    racer.draftCharge++
+    if (racer.draftCharge >= TUNING.draftChargeTicks) {
+      racer.boost = Math.max(racer.boost, TUNING.draftImpulse)
+      racer.boostDecay = TUNING.boostDecayTicks
+      racer.draftCharge = 0
+    }
+  }
 }
 
 export const KART_RADIUS = 9
@@ -232,7 +302,7 @@ export function advanceRace(
     const band = racer.ai ? rubberBand(leader - racer.totalDistance, true) : 1
     const shrink = racer.shrunk > 0 ? 0.72 : 1
     const star = racer.invincible > 0 ? 1.12 : 1
-    racer.speedMul = band * shrink * star * coinSpeedBonus(racer.coins)
+    racer.speedMul = band * shrink * star * coinSpeedBonus(racer.coins) * world.engine.speed
 
     // Bots fire the moment they hold something; the player fires on the button.
     if (input.item && racer.item) useItem(world, racer, track)
@@ -254,6 +324,7 @@ export function advanceRace(
     }
   }
 
+  stepSlipstream(world.racers)
   resolveCollisions(world.racers)
   updatePlaces(world.racers)
   stepItems(world, track)

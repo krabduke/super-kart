@@ -1,8 +1,9 @@
 import { TrackModel } from '../sim/track3d'
 import { TRACKS, type TrackDefinition } from '../content/tracks'
-import { advanceRace, createRace, COUNTDOWN_TICKS, type Racer, type World } from '../sim/race'
+import { advanceRace, createRace, COUNTDOWN_TICKS, ENGINE_CLASSES, type EngineClass, type Racer, type World } from '../sim/race'
 import { aiInput, createAi } from '../sim/ai'
 import { ITEM_RULES } from '../sim/items'
+import { TUNING } from '../sim/tuning'
 import { angleDiff, cos, sin, wrapAngle } from '../sim/trig'
 import { add, scale, v3, type Vec3 } from '../sim/vec'
 import type { InputSnapshot } from '../sim/world'
@@ -105,7 +106,7 @@ async function boot(): Promise<void> {
   let scene = new SceneRenderer(gl, track, definition.theme)
   let minimap = buildMinimap(track)
   let mapTexture = createTexture(gl, minimap.canvas)
-  let world: World = createRace(track, 1, ids, definition.laps)
+  let world: World = createRace(track, 1, ids, definition.laps, ENGINE_CLASSES[2])
   let finishedAt = 0
   let camYaw = world.racers[0]!.facing
   let fov = CAMERA.fovY
@@ -114,7 +115,9 @@ async function boot(): Promise<void> {
   let mode: Mode = 'character'
   let selected = 0
   let chosenCharacter = 4
+  let chosenEngine = 2
   let grandPrix: GrandPrix | null = null
+  const engine = (): EngineClass => ENGINE_CLASSES[chosenEngine]!
 
   /** The player's pick races first; the rest of the roster fills the grid. */
   function raceRoster(): string[] {
@@ -127,7 +130,7 @@ async function boot(): Promise<void> {
   }
 
   function startRace(): void {
-    world = createRace(track, Date.now() & 0xffff, raceRoster(), definition.laps)
+    world = createRace(track, Date.now() & 0xffff, raceRoster(), definition.laps, engine())
     camYaw = world.racers[0]!.facing
     fov = CAMERA.fovY
   }
@@ -219,15 +222,18 @@ async function boot(): Promise<void> {
       if (spark) {
         // Colour tracks the charge, so you can see the mini-turbo coming
         // without reading the bar: blue, then orange, then white-hot.
-        const charge = Math.min(1, racer.drift.charge / 45)
+        // One colour per tier, as modern Mario Kart does: you read the tier off
+        // the sparks without ever looking at a bar.
+        const tier = racer.drift.tier
         const tint: [number, number, number] =
-          charge >= 1 ? [1, 1, 0.85] : charge > 0.55 ? [1, 0.62, 0.18] : [0.42, 0.72, 1]
+          tier >= 3 ? [0.78, 0.42, 1] : tier === 2 ? [1, 0.58, 0.15] : tier === 1 ? [0.42, 0.72, 1] : [0.75, 0.8, 0.9]
+        const size = 5 + tier * 2.6
         for (const side of [-1, 1]) {
           const jitter = ((Math.floor(time * 40) * 37 + side * 13) % 7) / 7 - 0.5
           const at = add(add(racer.pos, scale(behind, 9)), scale(across, side * (7 + jitter * 3)))
           list.push({
             pos: add(at, v3(0, 2 + jitter, 0)),
-            width: 7 + charge * 5, height: 7 + charge * 5,
+            width: size, height: size,
             texture: spark, mirror: false, tint,
           })
         }
@@ -335,12 +341,30 @@ async function boot(): Promise<void> {
     quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140, height: 8 }, [0.1, 0.1, 0.22])
     quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 22, width: 140 * speedFrac, height: 8 },
       p.boost > 0 ? [1, 0.86, 0.25] : [0.35, 0.95, 0.95])
+    // Drift charge, marked at each tier boundary so you can see what a longer
+    // slide is buying rather than guessing.
     if (p.drift.phase === 'drift') {
-      const charge = Math.min(1, p.drift.charge / 45)
-      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140, height: 6 }, [0.1, 0.1, 0.22])
-      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140 * charge, height: 6 },
-        charge >= 1 ? [1, 0.92, 0.35] : [0.95, 0.4, 0.95])
+      const full = TUNING.ultraTurboTicks
+      const charge = Math.min(1, p.drift.charge / full)
+      const bar = { x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 34, width: 140, height: 6 }
+      const tint: [number, number, number] =
+        p.drift.tier >= 3 ? [0.78, 0.42, 1] : p.drift.tier === 2 ? [1, 0.58, 0.15] : p.drift.tier === 1 ? [0.42, 0.72, 1] : [0.5, 0.5, 0.6]
+      quads.solid(bar, [0.1, 0.1, 0.22])
+      quads.solid({ ...bar, width: bar.width * charge }, tint)
+      for (const mark of [TUNING.miniTurboTicks, TUNING.superTurboTicks]) {
+        quads.solid({ x: bar.x + bar.width * (mark / full), y: bar.y - 1, width: 1, height: 8 }, [0.85, 0.88, 1])
+      }
     }
+
+    // Slipstream, shown only while it is actually building.
+    if (p.draftCharge > 0) {
+      const draft = Math.min(1, p.draftCharge / TUNING.draftChargeTicks)
+      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 44, width: 140, height: 4 }, [0.1, 0.1, 0.22])
+      quads.solid({ x: FRAME_WIDTH - 152, y: FRAME_HEIGHT - 44, width: 140 * draft, height: 4 }, [0.55, 0.95, 1])
+      if (draft >= 1) drawText(quads, font, 'SLIPSTREAM', FRAME_WIDTH - 152, FRAME_HEIGHT - 60, { scale: 1.1, tint: [0.6, 1, 1] })
+    }
+
+    drawText(quads, font, world.engine.label, FRAME_WIDTH - 12, 56, { scale: 1.2, align: 'right', tint: [0.7, 0.75, 0.95] })
 
     // Speed lines while boosting: drawn from the edges inward, which reads as
     // motion without obscuring the road you are trying to steer along.
@@ -560,8 +584,20 @@ async function boot(): Promise<void> {
       { scale: 1.4, align: 'centre', tint: [0.8, 0.85, 1] },
     )
 
-    drawText(quads, font, 'UP/DOWN CHOOSE   Z START   M MUTE', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
-      scale: 1.3, align: 'centre', tint: [0.65, 0.7, 0.9],
+    // Engine class, picked with left/right on the same screen.
+    const classRow = FRAME_HEIGHT - 62
+    drawText(quads, font, 'CLASS', 34, classRow, { scale: 1.2, tint: [0.6, 0.64, 0.8] })
+    ENGINE_CLASSES.forEach((c, i) => {
+      const x = 96 + i * 62
+      const active = i === chosenEngine
+      if (active) quads.solid({ x: x - 6, y: classRow - 5, width: 56, height: 22 }, [0.3, 0.26, 0.7])
+      drawText(quads, font, c.label, x, classRow, {
+        scale: 1.2, tint: active ? [1, 0.92, 0.45] : [0.55, 0.6, 0.75],
+      })
+    })
+
+    drawText(quads, font, 'UP/DOWN COURSE   L/R CLASS   Z START', FRAME_WIDTH / 2, FRAME_HEIGHT - 26, {
+      scale: 1.15, align: 'centre', tint: [0.65, 0.7, 0.9],
     })
   }
 
@@ -591,6 +627,8 @@ async function boot(): Promise<void> {
       const count = TRACKS.length + 1
       if (e.code === 'ArrowUp') selected = (selected - 1 + count) % count
       if (e.code === 'ArrowDown') selected = (selected + 1) % count
+      if (e.code === 'ArrowLeft') chosenEngine = (chosenEngine + ENGINE_CLASSES.length - 1) % ENGINE_CLASSES.length
+      if (e.code === 'ArrowRight') chosenEngine = (chosenEngine + 1) % ENGINE_CLASSES.length
       if (e.code === 'Escape') mode = 'character'
       if (confirmKey(e.code)) {
         if (selected >= TRACKS.length) {
@@ -683,6 +721,7 @@ async function boot(): Promise<void> {
       restart,
       chooseTrack: (i: number) => { selected = i; loadTrack(i); mode = 'race' },
       chooseCharacter: (i: number) => { chosenCharacter = i },
+      chooseEngine: (i: number) => { chosenEngine = i },
       setMode: (m: string) => { mode = m as typeof mode },
       getMode: () => mode,
       startCup: () => {

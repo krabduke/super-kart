@@ -9,7 +9,9 @@ const makeKart = (speed = 1): DriftSubject => ({
   facing: 0,
   hopHeight: 0,
   boost: 0,
-  drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false },
+  boostDecay: TUNING.boostDecayTicks,
+  grounded: true,
+  drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false, tier: 0 },
 })
 const input = (p: Partial<InputSnapshot> = {}): InputSnapshot => ({ ...NEUTRAL_INPUT, ...p })
 const feed = (k: DriftSubject, i: InputSnapshot, ticks: number) => {

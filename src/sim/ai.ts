@@ -121,7 +121,11 @@ export function aiInput(
   const brake = (desperate || demand > capacity * BRAKE_AT) && kart.speed > 0.55
 
   // Drift through anything sustained enough to be worth the mini-turbo.
-  const hop = demand > capacity * DRIFT_AT && kart.speed > 0.75 && !brake
+  // Airborne, a hop is a trick rather than a drift entry, and there is never a
+  // reason not to take one.
+  const hop = !kart.grounded
+    ? true
+    : demand > capacity * DRIFT_AT && kart.speed > 0.75 && !brake
 
   // Hold an item briefly rather than firing the instant it lands: a shell
   // launched on the same tick it is won never has a target in front of it.

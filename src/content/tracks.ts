@@ -206,6 +206,9 @@ const NEON_GRID: TrackDefinition = {
 
 export const TRACKS: TrackDefinition[] = [RAINBOW_ROAD, SUNSET_COAST, FROST_PEAKS, NEON_GRID]
 
+/** Convenience for tests and tools that want one concrete circuit. */
+export const RAINBOW_ROAD_POINTS = RAINBOW_ROAD.controlPoints
+
 export function trackById(id: string): TrackDefinition {
   const found = TRACKS.find((t) => t.id === id)
   if (!found) throw new Error(`tracks: no track with id "${id}"`)

@@ -65,17 +65,28 @@ describe('the bot controller', () => {
   })
 
   it('steers back toward the racing line when knocked off it', () => {
+    // Measured on a STRAIGHT. In a corner the racing line legitimately runs
+    // wide, so "did it move back to the middle" is not a well-defined claim
+    // there — the first version of this test asserted it at a fixed arc length
+    // that later became the entry to a hairpin.
+    let straightAt = 0
+    for (let s = 0; s < track.length; s += 20) {
+      if (Math.abs(curvatureAhead(track, s, 0, 260)) < 12) {
+        straightAt = s
+        break
+      }
+    }
+
     const rng = seedRng(5)
-    const kart = createKart3(track, 400, 42, 'zip')
+    const halfWidth = track.frameAt(straightAt).halfWidth
+    const kart = createKart3(track, straightAt, halfWidth * 0.8, 'zip')
     const ai = createAi(rng, 0, 1)
     ai.lateralBias = 0
     ai.wobble = 0
     ai.wobbleTicks = 9999
     const before = Math.abs(track.query(kart.pos, kart.sHint).lateral)
-    for (let t = 0; t < 240; t++) stepKart3(kart, aiInput(kart, ai, track, rng), track)
+    for (let t = 0; t < 120; t++) stepKart3(kart, aiInput(kart, ai, track, rng), track)
     const after = Math.abs(track.query(kart.pos, kart.sHint).lateral)
-    // What matters is that it closes on the line, not that it lands on it: the
-    // bot is also driving forward through corners the whole time.
     expect(after).toBeLessThan(before)
     expect(kart.respawn.active).toBe(false)
   })

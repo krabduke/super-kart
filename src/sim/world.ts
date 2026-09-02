@@ -26,6 +26,8 @@ export type DriftState = {
   charge: number
   /** previous tick's hop button, so a hop fires on press rather than every tick */
   hopWasDown: boolean
+  /** 0 none, 1 mini, 2 super, 3 ultra — the charge tier reached so far */
+  tier: 0 | 1 | 2 | 3
 }
 
 export type RespawnState = { active: boolean; timer: number }

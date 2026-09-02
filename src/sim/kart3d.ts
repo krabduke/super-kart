@@ -33,6 +33,14 @@ export type Kart3 = DriftSubject & {
   hopHeight: number
   drift: DriftState
   respawn: RespawnState
+  /** ticks the current boost decays over; a higher drift tier lasts longer */
+  boostDecay: number
+  /** ticks since leaving the ground, for trick timing */
+  airTicks: number
+  /** a trick was performed this jump and pays out on landing */
+  trickArmed: boolean
+  /** ticks spent tucked in behind another kart */
+  draftCharge: number
   /** last known arc length — the search hint that makes overpasses work */
   sHint: number
   /** total distance travelled along the track, for lap counting */
@@ -54,7 +62,11 @@ export function createKart3(track: TrackModel, s: number, lateral: number, chara
     boost: 0,
     steerAuthority: 0,
     hopHeight: 0,
-    drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false },
+    boostDecay: TUNING.boostDecayTicks,
+    airTicks: 0,
+    trickArmed: false,
+    draftCharge: 0,
+    drift: { phase: 'grounded', timer: 0, direction: 0, charge: 0, hopWasDown: false, tier: 0 },
     respawn: { active: false, timer: 0 },
     sHint: s,
     progress: s,
@@ -84,7 +96,15 @@ export function stepKart3(
   }
 
   const before = kart.drift.phase
+  const wasGrounded = kart.grounded
   stepDrift(kart, input)
+
+  // Tricks. Pressing hop while genuinely airborne — off a ramp or a crest, not
+  // out of a drift hop — arms a trick that pays out on landing. It is what
+  // makes a jump worth aiming for rather than something to survive.
+  if (!kart.grounded && kart.airTicks >= 3 && input.hop && !kart.trickArmed && kart.drift.phase !== 'hop') {
+    kart.trickArmed = true
+  }
   // The 2D game faked the hop with a sprite offset. Here it is a real impulse,
   // so a hop taken over a crest actually leaves the road.
   if (before === 'grounded' && kart.drift.phase === 'hop' && kart.grounded) {
@@ -141,8 +161,16 @@ export function stepKart3(
     kart.pos = add(after.surface, scale(after.frame.up, 0.05))
     kart.vertical = 0
     kart.grounded = true
+    // Landing: a trick pays out only if the jump was long enough to be one.
+    if (!wasGrounded && kart.trickArmed && kart.airTicks >= TUNING.trickMinAirTicks) {
+      kart.boost = Math.max(kart.boost, TUNING.trickImpulse)
+      kart.boostDecay = TUNING.boostDecayTicks
+    }
+    kart.trickArmed = false
+    kart.airTicks = 0
   } else {
     kart.grounded = false
+    kart.airTicks++
   }
 
   kart.hopHeight = Math.max(0, after.altitude)
@@ -153,7 +181,7 @@ export function stepKart3(
   }
 
   if (kart.boost > 0) {
-    kart.boost = Math.max(0, kart.boost - TUNING.boostImpulse / TUNING.boostDecayTicks)
+    kart.boost = Math.max(0, kart.boost - TUNING.ultraBoostImpulse / kart.boostDecay)
   }
 }
 
@@ -162,11 +190,15 @@ export function beginRespawn3(kart: Kart3): void {
   kart.respawn.timer = 0
   kart.speed = 0
   kart.boost = 0
+  kart.airTicks = 0
+  kart.trickArmed = false
+  kart.draftCharge = 0
   kart.vertical = 0
   kart.steerAuthority = 0
   kart.drift.phase = 'grounded'
   kart.drift.timer = 0
   kart.drift.charge = 0
+  kart.drift.tier = 0
   kart.drift.direction = 0
 }
 

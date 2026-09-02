@@ -20,9 +20,31 @@ export const TUNING = {
   hopPeakHeight: 3.2,
   driftYawBonus: 1.85,
   driftMinSpeed: 0.5,
-  miniTurboTicks: 45,
+  /**
+   * Three drift tiers, as modern Mario Kart has: mini, super and ultra.
+   * A single threshold makes every corner worth the same; tiers make a long
+   * committed drift worth more than two short ones, which is the whole reason
+   * to hold a slide through a hairpin.
+   */
+  miniTurboTicks: 42,
+  superTurboTicks: 96,
+  ultraTurboTicks: 158,
   boostImpulse: 0.3,
+  superBoostImpulse: 0.46,
+  ultraBoostImpulse: 0.66,
   boostDecayTicks: 40,
+  superBoostDecayTicks: 54,
+  ultraBoostDecayTicks: 70,
+
+  /** Slipstream: tucking in behind another kart. */
+  draftRange: 78,
+  draftAngle: 0.62,
+  draftChargeTicks: 66,
+  draftImpulse: 0.4,
+
+  /** Tricks off a ramp. */
+  trickMinAirTicks: 14,
+  trickImpulse: 0.34,
 
   respawnFallTicks: 36,
   respawnHoldTicks: 54,
