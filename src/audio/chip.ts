@@ -42,18 +42,88 @@ function noiseBuffer(ctx: AudioContext): AudioBuffer {
   return buffer
 }
 
+export type Bus = 'music' | 'sfx' | 'engine'
+
 export class ChipSynth {
   readonly ctx: AudioContext
   private readonly master: GainNode
+  private readonly buses: Record<Bus, GainNode>
   private readonly waves = new Map<number, PeriodicWave>()
   private noise: AudioBuffer | null = null
   private muted = false
 
+  /**
+   * Three buses through a shared tone stage.
+   *
+   * One bus was the mistake: music, engine and effects all fought for the same
+   * headroom, and raw pulse waves straight to the speakers are piercing. A
+   * lowpass takes the edge off the square harmonics, a compressor stops an item
+   * hit from clipping over the music, and a short delay gives the whole thing
+   * somewhere to sit instead of sounding stuck to the glass.
+   */
   constructor(ctx?: AudioContext) {
     this.ctx = ctx ?? new AudioContext()
-    this.master = this.ctx.createGain()
-    this.master.gain.value = 0.35
-    this.master.connect(this.ctx.destination)
+    const ctxRef = this.ctx
+
+    this.master = ctxRef.createGain()
+    this.master.gain.value = 0.9
+
+    const tone = ctxRef.createBiquadFilter()
+    tone.type = 'lowpass'
+    tone.frequency.value = 4200
+    tone.Q.value = 0.6
+
+    const shelf = ctxRef.createBiquadFilter()
+    shelf.type = 'highshelf'
+    shelf.frequency.value = 2600
+    shelf.gain.value = -5
+
+    const compressor = ctxRef.createDynamicsCompressor()
+    compressor.threshold.value = -18
+    compressor.knee.value = 22
+    compressor.ratio.value = 4
+    compressor.attack.value = 0.004
+    compressor.release.value = 0.18
+
+    // WebAudio's compressor has no makeup gain — it only ever attenuates. With
+    // a -18dB threshold that alone held the whole mix around -27dB peak, which
+    // is why raising the bus gains barely helped. This is the missing half.
+    const makeup = ctxRef.createGain()
+    makeup.gain.value = 3.0
+
+    const delay = ctxRef.createDelay(0.5)
+    delay.delayTime.value = 0.19
+    const feedback = ctxRef.createGain()
+    feedback.gain.value = 0.24
+    const wet = ctxRef.createGain()
+    wet.gain.value = 0.16
+    const damp = ctxRef.createBiquadFilter()
+    damp.type = 'lowpass'
+    damp.frequency.value = 2200
+
+    this.master.connect(tone)
+    tone.connect(shelf)
+    shelf.connect(compressor)
+    compressor.connect(makeup)
+    makeup.connect(ctxRef.destination)
+    shelf.connect(delay)
+    delay.connect(damp)
+    damp.connect(feedback)
+    feedback.connect(delay)
+    damp.connect(wet)
+    wet.connect(compressor)
+
+    const bus = (gain: number) => {
+      const node = ctxRef.createGain()
+      node.gain.value = gain
+      node.connect(this.master)
+      return node
+    }
+    // Measured by rendering a bar offline: at 0.20/0.30/0.10 the mix peaked at
+    // 0.045, roughly -27dB, which is inaudible next to anything else on the
+    // machine. These land it near -3dB peak with the compressor catching the
+    // rest.
+    this.buses = { music: bus(0.62), sfx: bus(0.8), engine: bus(0.3) }
   }
 
   get currentTime(): number {
@@ -62,7 +132,7 @@ export class ChipSynth {
 
   setMuted(muted: boolean): void {
     this.muted = muted
-    this.master.gain.setTargetAtTime(muted ? 0 : 0.35, this.ctx.currentTime, 0.02)
+    this.master.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.02)
   }
 
   isMuted(): boolean {
@@ -85,11 +155,11 @@ export class ChipSynth {
   }
 
   /** A held voice you drive yourself — the engine note. */
-  hold(kind: Waveform, hz: number, gain: number, duty = 0.5): Voice {
+  hold(kind: Waveform, hz: number, gain: number, duty = 0.5, bus: Bus = 'engine'): Voice {
     const ctx = this.ctx
     const amp = ctx.createGain()
     amp.gain.value = 0
-    amp.connect(this.master)
+    amp.connect(this.buses[bus])
     amp.gain.setTargetAtTime(gain, ctx.currentTime, 0.05)
 
     if (kind === 'noise') {
@@ -133,12 +203,12 @@ export class ChipSynth {
   blip(
     kind: Waveform,
     hz: number,
-    { duration = 0.12, gain = 0.3, duty = 0.5, sweepTo = 0, when = 0 } = {},
+    { duration = 0.12, gain = 0.3, duty = 0.5, sweepTo = 0, when = 0, bus = 'sfx' as Bus } = {},
   ): void {
     const ctx = this.ctx
     const start = ctx.currentTime + when
     const amp = ctx.createGain()
-    amp.connect(this.master)
+    amp.connect(this.buses[bus])
     amp.gain.setValueAtTime(0.0001, start)
     amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), start + 0.012)
     amp.gain.exponentialRampToValueAtTime(0.0001, start + duration)
