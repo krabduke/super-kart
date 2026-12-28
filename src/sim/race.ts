@@ -302,6 +302,10 @@ export function advanceRace(
 
   for (const racer of world.racers) {
     if (racer.finished) {
+      // Effects still wear off, or a star held over the line would last forever.
+      if (racer.spinOut > 0) racer.spinOut--
+      if (racer.invincible > 0) racer.invincible--
+      if (racer.shrunk > 0) racer.shrunk--
       // Finished karts keep driving so the pack does not freeze mid-track.
       if (racer.ai) stepKart3(racer, aiInput(racer, racer.ai, track, world.rng), track, racer.speedMul)
       continue
