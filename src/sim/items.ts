@@ -115,6 +115,12 @@ export function arcDelta(a: number, b: number, length: number): number {
   return d
 }
 
+/** Where across the road a kart is, kept on the road so a shell fired from the verge survives. */
+function laneOf(racer: Racer, track: TrackModel): number {
+  const { lateral, frame } = track.query(racer.pos, racer.sHint)
+  return Math.max(-frame.halfWidth, Math.min(frame.halfWidth, lateral))
+}
+
 export function useItem(world: World, racer: Racer, track: TrackModel): void {
   const kind = racer.item
   if (!kind) return
@@ -153,19 +159,19 @@ export function useItem(world: World, racer: Racer, track: TrackModel): void {
     case 'shell':
       world.projectiles.push({
         kind: 'shell', owner: racer.index, s: racer.sHint + 18,
-        lateral: 0, speed: ITEM_RULES.shellSpeed, life: ITEM_RULES.shellLife,
+        lateral: laneOf(racer, track), speed: ITEM_RULES.shellSpeed, life: ITEM_RULES.shellLife,
       })
       break
     case 'homing':
       world.projectiles.push({
         kind: 'homing', owner: racer.index, s: racer.sHint + 18,
-        lateral: 0, speed: ITEM_RULES.homingSpeed, life: ITEM_RULES.homingLife,
+        lateral: laneOf(racer, track), speed: ITEM_RULES.homingSpeed, life: ITEM_RULES.homingLife,
       })
       break
     case 'slick':
       world.projectiles.push({
         kind: 'slick', owner: racer.index, s: track.spline.wrap(racer.sHint - 26),
-        lateral: 0, speed: 0, life: ITEM_RULES.slickLife,
+        lateral: laneOf(racer, track), speed: 0, life: ITEM_RULES.slickLife,
       })
       break
   }
