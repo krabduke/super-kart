@@ -29,6 +29,8 @@ export const ITEM_RULES = {
   boxRespawnTicks: 240,
   coinRespawnTicks: 420,
   rollTicks: 42,
+  /** a little over two kart radii: collisions have already pushed karts that far apart */
+  starContactRadius: 22,
 }
 
 export type Projectile = {
@@ -282,7 +284,9 @@ export function stepItems(world: World, track: TrackModel): void {
     if (a.invincible <= 0) continue
     for (const b of world.racers) {
       if (a.index === b.index || b.invincible > 0 || b.spinOut > 0) continue
-      if (Math.abs(arcDelta(a.sHint, b.sHint, L)) > 18) continue
+      if (a.respawn.active || b.respawn.active) continue
+      const distance = Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y, a.pos.z - b.pos.z)
+      if (distance > ITEM_RULES.starContactRadius) continue
       hitRacer(b, world)
     }
   }
