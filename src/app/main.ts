@@ -684,6 +684,9 @@ async function boot(): Promise<void> {
 
   window.addEventListener('keydown', (e) => {
     ensureAudio()
+    // Every key here is one press, one action. Z is both accelerate and confirm,
+    // so the auto-repeat of a held throttle would skip the results screen.
+    if (e.repeat) return
     if (e.code === 'KeyM') {
       const synth = audio?.synth
       if (synth) synth.setMuted(!synth.isMuted())
