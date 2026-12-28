@@ -4,9 +4,9 @@ import { aiInput, createAi, rubberBand, type AiState } from './ai'
 import { seedRng, type RngState } from './rng'
 import { NEUTRAL_INPUT, type InputSnapshot } from './world'
 import { add, scale, sub, v3 } from './vec'
-import { cos, sin } from './trig'
+import { ANGLE_UNITS, cos, sin, wrapAngle } from './trig'
 import { TUNING } from './tuning'
-import { buildPickups, stepItems, useItem, type ItemKind, type Pickup, type Projectile } from './items'
+import { buildPickups, ITEM_RULES, stepItems, useItem, type ItemKind, type Pickup, type Projectile } from './items'
 
 export type RacePhase = 'countdown' | 'racing' | 'finished'
 
@@ -271,6 +271,20 @@ export function resolveCollisions(racers: Racer[]): void {
   }
 }
 
+const SPIN_TURNS = 2
+
+/**
+ * How far to turn this tick of a spin-out, in whole angle units.
+ *
+ * Taken as the difference of a rounded running total, so the steps add up to
+ * exactly SPIN_TURNS and the kart comes out facing the way it went in.
+ */
+export function spinStep(ticksLeft: number): number {
+  const total = SPIN_TURNS * ANGLE_UNITS
+  const turned = (left: number) => Math.round((total * (ITEM_RULES.spinOutTicks - left)) / ITEM_RULES.spinOutTicks)
+  return turned(ticksLeft - 1) - turned(ticksLeft)
+}
+
 export function advanceRace(
   world: World,
   playerInput: InputSnapshot,
@@ -309,8 +323,8 @@ export function advanceRace(
 
     let input: InputSnapshot
     if (racer.spinOut > 0) {
+      racer.facing = wrapAngle(racer.facing + spinStep(racer.spinOut))
       racer.spinOut--
-      racer.facing = (racer.facing + 92) % 4096
       input = { ...NEUTRAL_INPUT }
     } else if (racer.ai) {
       input = aiInput(racer, racer.ai, track, world.rng)
