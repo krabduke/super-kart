@@ -32,7 +32,7 @@ export const ROCKET_BOOST = 0.55
 export type Racer = Kart3 & {
   index: number
   isPlayer: boolean
-  /** signed distance travelled along the track: laps * length + s */
+  /** signed distance past the start line; negative on the grid until it is crossed */
   totalDistance: number
   previousS: number
   lap: number
@@ -104,7 +104,9 @@ export function createRace(
       ...kart,
       index,
       isPlayer: index === 0,
-      totalDistance: 0,
+      // Negative on the grid: zero is the start line, not the grid slot, so laps
+      // are counted at the line and the back row starts behind the front one.
+      totalDistance: s - track.length,
       previousS: kart.sHint,
       lap: 1,
       lapTimes: [],
